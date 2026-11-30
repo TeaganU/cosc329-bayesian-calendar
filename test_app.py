@@ -22,7 +22,7 @@ class TestApp(unittest.TestCase):
     def test_save_exam_details(self):
         self.save_exam("  COSC 329  ")
         self.assertFalse(self.app.exception)
-        exam = self.app.session_state["exam"]
+        exam = self.app.session_state["exams"][0]
         self.assertEqual(exam["title"], "COSC 329")
         self.assertEqual(exam["date"], date.today() + timedelta(days=4))
         self.assertEqual(exam["time"], time(14))
@@ -30,19 +30,19 @@ class TestApp(unittest.TestCase):
     def test_reject_blank_title(self):
         self.save_exam("   ")
         self.assertEqual(self.app.error[0].value, "Enter an exam title.")
-        self.assertNotIn("exam", self.app.session_state)
+        self.assertEqual(self.app.session_state["exams"], [])
 
     def test_reject_past_date(self):
         self.save_exam(days=-1)
         self.assertEqual(self.app.error[0].value, "Exam date cannot be before today.")
-        self.assertNotIn("exam", self.app.session_state)
+        self.assertEqual(self.app.session_state["exams"], [])
 
     def test_save_student_evidence(self):
         self.app.selectbox(key="bayes").select("hard")
         self.app.selectbox(key="clustering").select("easy")
         self.app.selectbox(key="stress").select("high")
         self.save_exam()
-        exam = self.app.session_state["exam"]
+        exam = self.app.session_state["exams"][0]
         days, evidence = get_exam_evidence(exam)
         self.assertEqual(days, 4)
         self.assertEqual(evidence, {
@@ -51,6 +51,17 @@ class TestApp(unittest.TestCase):
             "DaysRemaining": "moderate"
         })
         self.assertNotIn("DaysRemaining", exam["student_evidence"])
+
+    def test_preserve_multiple_exams_across_reruns(self):
+        self.save_exam("First exam")
+        self.app.run()
+        self.app.selectbox(key="bayes").select("hard")
+        self.save_exam("Second exam", days=7)
+        self.app.run()
+        exams = self.app.session_state["exams"]
+        self.assertEqual([exam["title"] for exam in exams], ["First exam", "Second exam"])
+        self.assertEqual(exams[0]["student_evidence"]["BayesDifficulty"], "medium")
+        self.assertEqual(exams[1]["student_evidence"]["BayesDifficulty"], "hard")
 
 
 if __name__ == "__main__":

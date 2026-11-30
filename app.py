@@ -5,6 +5,12 @@ import streamlit as st
 from exams import DIFFICULTY_STATES, STRESS_STATES, create_exam
 
 
+def initialize_session():
+    # Keep exams in the active browser session without writing personal data to disk
+    if "exams" not in st.session_state:
+        st.session_state.exams = []
+
+
 def render_exam_form():
     with st.form("exam_form"):
         title = st.text_input("Exam title", key="exam_title")
@@ -22,7 +28,8 @@ def render_exam_form():
         submitted = st.form_submit_button("Save exam", type="primary")
     if submitted:
         try:
-            st.session_state.exam = create_exam(title, exam_date, exam_time, student_evidence)
+            exam = create_exam(title, exam_date, exam_time, student_evidence)
+            st.session_state.exams.append(exam)
             st.success("Exam saved.")
         except ValueError as error:
             st.error(str(error))
@@ -30,15 +37,16 @@ def render_exam_form():
 
 def main():
     st.set_page_config(page_title="Bayesian Study Planner", layout="wide")
+    initialize_session()
     st.title("Bayesian Study Planner")
     st.write("Choose a study action based on your understanding, exam date, and stress.")
+    st.caption("Exams stay in this browser session. Reloading the page or restarting the app clears them.")
 
     inputs, results = st.columns([1, 1.2], gap="large")
     with inputs:
         st.subheader("Your exam")
         render_exam_form()
-        if "exam" in st.session_state:
-            exam = st.session_state.exam
+        for exam in st.session_state.exams:
             st.write(f"Saved exam: {exam['title']}")
             st.caption(f"{exam['date']:%B %d, %Y} at {exam['time']:%H:%M}")
     with results:
