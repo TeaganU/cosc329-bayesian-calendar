@@ -42,9 +42,14 @@ def start_new_exam():
 
 
 def render_exam_form():
-    title = st.text_input("Exam title", key="exam_title")
-    exam_date = st.date_input("Exam date", key="exam_date")
-    exam_time = st.time_input("Exam time", key="exam_time")
+    title = st.text_input("Exam name", placeholder="e.g. COSC 329 final", key="exam_title")
+    date_column, time_column = st.columns(2)
+    with date_column:
+        exam_date = st.date_input("Exam date", key="exam_date", format="DD/MM/YYYY")
+    with time_column:
+        exam_time = st.time_input("Start time (24-hour)", key="exam_time", step=900)
+    if exam_date is not None and exam_time is not None:
+        st.caption(f"{exam_date:%A, %B %d, %Y} at {exam_time:%I:%M %p}")
     st.write("How difficult do you currently find each concept?")
     student_evidence = {
         "BayesDifficulty": st.selectbox("Bayesian inference", DIFFICULTY_STATES, key="bayes"),
