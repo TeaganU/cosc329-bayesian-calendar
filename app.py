@@ -116,6 +116,46 @@ def render_recommendation(exam, dirty):
         {"Action": name, "Minutes": ACTION_MINUTES[name], "Expected utility": f"{value:.4f}"}
         for name, value in result["utilities"].items()
     ])
+    render_explanation(result)
+
+
+def render_explanation(result):
+    with st.expander("Why this recommendation?"):
+        st.write(
+            "The planner estimates exam readiness and cramming risk, then compares "
+            "the preparation benefit and stress cost of each action across all nine possible outcomes. "
+            "It selects the highest expected utility. Exact ties favour the shorter action."
+        )
+        st.code("Utility = preparation benefit - stress cost", language=None)
+        belief = result["belief"]
+        readiness = belief.marginalize(["CrammingRisk"], inplace=False)
+        risk = belief.marginalize(["ExamReadiness"], inplace=False)
+        st.write("Estimated probabilities")
+        st.table([
+            {
+                "State": state,
+                "Exam readiness": f"{readiness.get_value(ExamReadiness=state):.4f}",
+                "Cramming risk": f"{risk.get_value(CrammingRisk=state):.4f}"
+            }
+            for state in ["low", "medium", "high"]
+        ])
+        st.caption("Each probability column sums to 1 before rounding.")
+        st.write("Joint probabilities used in the utility calculation")
+        st.table([
+            {
+                "Exam readiness": readiness_state,
+                "Cramming risk": risk_state,
+                "Probability": f"{belief.get_value(ExamReadiness=readiness_state, CrammingRisk=risk_state):.4f}"
+            }
+            for readiness_state in belief.state_names["ExamReadiness"]
+            for risk_state in belief.state_names["CrammingRisk"]
+        ])
+        st.write(
+            "The probabilities and utility scores are handcrafted assumptions. "
+            "Readiness is an estimate of preparation, not a measured probability of passing. "
+            "This is a recommendation for today: rest receives short-term stress relief, "
+            "but the model does not estimate the future cost of postponing study."
+        )
 
 
 def main():

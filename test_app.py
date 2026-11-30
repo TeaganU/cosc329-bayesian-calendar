@@ -138,6 +138,22 @@ class TestApp(unittest.TestCase):
         self.app.run()
         self.assertIsNone(self.app.session_state["recommendation"])
 
+    def test_explanation_shows_inferred_probabilities_and_limits(self):
+        self.app.selectbox(key="bayes").select("hard")
+        self.app.selectbox(key="clustering").select("easy")
+        self.save_exam()
+        self.app.button(key="recommend").click().run()
+        self.assertEqual(self.app.expander[0].label, "Why this recommendation?")
+        marginals = self.app.table[1].value
+        self.assertEqual(marginals["Exam readiness"].tolist(), ["0.3000", "0.5000", "0.2000"])
+        self.assertEqual(marginals["Cramming risk"].tolist(), ["0.2950", "0.4000", "0.3050"])
+        joint = self.app.table[2].value
+        self.assertEqual(len(joint), 9)
+        self.assertAlmostEqual(joint["Probability"].astype(float).sum(), 1)
+        explanation = " ".join(element.value for element in self.app.markdown)
+        self.assertIn("handcrafted assumptions", explanation)
+        self.assertIn("future cost of postponing study", explanation)
+
 
 if __name__ == "__main__":
     unittest.main()
