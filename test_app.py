@@ -55,7 +55,8 @@ class TestApp(unittest.TestCase):
     def test_preserve_multiple_exams_across_reruns(self):
         self.save_exam("First exam")
         self.app.run()
-        self.app.selectbox(key="selected_exam").select(None).run()
+        self.app.button(key="add_exam").click().run()
+        self.assertEqual(self.app.text_input(key="exam_title").value, "")
         self.app.selectbox(key="bayes").select("hard")
         self.save_exam("Second exam", days=7)
         self.app.run()
@@ -66,7 +67,7 @@ class TestApp(unittest.TestCase):
 
     def test_select_and_edit_only_the_selected_exam(self):
         self.save_exam("First exam")
-        self.app.selectbox(key="selected_exam").select(None).run()
+        self.app.button(key="add_exam").click().run()
         self.save_exam("Second exam", days=7)
         self.app.selectbox(key="selected_exam").select(0).run()
         self.assertEqual(self.app.text_input(key="exam_title").value, "First exam")
@@ -121,7 +122,7 @@ class TestApp(unittest.TestCase):
     def test_switching_exams_clears_recommendation(self):
         self.save_exam("First exam")
         self.app.button(key="recommend").click().run()
-        self.app.selectbox(key="selected_exam").select(None).run()
+        self.app.button(key="add_exam").click().run()
         self.assertIsNone(self.app.session_state["recommendation"])
         self.save_exam("Second exam", days=7)
         self.app.button(key="recommend").click().run()

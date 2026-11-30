@@ -36,6 +36,11 @@ def load_selected_exam():
     st.session_state.recommendation = None
 
 
+def start_new_exam():
+    st.session_state.selected_exam = None
+    load_selected_exam()
+
+
 def render_exam_form():
     title = st.text_input("Exam title", key="exam_title")
     exam_date = st.date_input("Exam date", key="exam_date")
@@ -166,18 +171,22 @@ def main():
     st.caption("Exams stay in this browser session. Reloading the page or restarting the app clears them.")
     with st.sidebar:
         st.header("Your exams")
-        labels = {None: "Add a new exam"}
-        for index, exam in enumerate(st.session_state.exams):
-            labels[index] = f"{index + 1}. {exam['title']} ({exam['date']:%b %d})"
-        st.selectbox(
-            "Choose an exam", list(labels), format_func=labels.get,
-            key="selected_exam", on_change=load_selected_exam
-        )
+        st.button("Add exam", key="add_exam", on_click=start_new_exam)
+        if st.session_state.exams:
+            labels = {None: "New exam"}
+            for index, exam in enumerate(st.session_state.exams):
+                labels[index] = f"{index + 1}. {exam['title']} ({exam['date']:%b %d})"
+            st.selectbox(
+                "Saved exams", list(labels), format_func=labels.get,
+                placeholder="New exam", key="selected_exam", on_change=load_selected_exam
+            )
+        else:
+            st.caption("No saved exams yet. Enter your first exam below.")
         st.caption("Save changes before switching exams. Unsaved edits are discarded when you switch.")
 
     inputs, results = st.columns([1, 1.2], gap="large")
     with inputs:
-        st.subheader("Your exam")
+        st.subheader("Add an exam" if st.session_state.selected_exam is None else "Edit exam")
         exam, dirty = render_exam_form()
     with results:
         st.subheader("Today's recommendation")
