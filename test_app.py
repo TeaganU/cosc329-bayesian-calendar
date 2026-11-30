@@ -4,6 +4,8 @@ from pathlib import Path
 
 from streamlit.testing.v1 import AppTest
 
+from exams import get_exam_evidence
+
 
 class TestApp(unittest.TestCase):
     def setUp(self):
@@ -34,6 +36,21 @@ class TestApp(unittest.TestCase):
         self.save_exam(days=-1)
         self.assertEqual(self.app.error[0].value, "Exam date cannot be before today.")
         self.assertNotIn("exam", self.app.session_state)
+
+    def test_save_student_evidence(self):
+        self.app.selectbox(key="bayes").select("hard")
+        self.app.selectbox(key="clustering").select("easy")
+        self.app.selectbox(key="stress").select("high")
+        self.save_exam()
+        exam = self.app.session_state["exam"]
+        days, evidence = get_exam_evidence(exam)
+        self.assertEqual(days, 4)
+        self.assertEqual(evidence, {
+            "BayesDifficulty": "hard", "ClusteringDifficulty": "easy",
+            "UtilityDifficulty": "medium", "CurrentStress": "high",
+            "DaysRemaining": "moderate"
+        })
+        self.assertNotIn("DaysRemaining", exam["student_evidence"])
 
 
 if __name__ == "__main__":
