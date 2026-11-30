@@ -17,7 +17,7 @@ class TestApp(unittest.TestCase):
         self.app.text_input(key="exam_title").set_value(title)
         self.app.date_input(key="exam_date").set_value(date.today() + timedelta(days=days))
         self.app.time_input(key="exam_time").set_value(time(14))
-        self.app.button[0].click().run()
+        self.app.button(key="save_exam").click().run()
 
     def test_save_exam_details(self):
         self.save_exam("  COSC 329  ")
@@ -55,6 +55,7 @@ class TestApp(unittest.TestCase):
     def test_preserve_multiple_exams_across_reruns(self):
         self.save_exam("First exam")
         self.app.run()
+        self.app.selectbox(key="selected_exam").select(None).run()
         self.app.selectbox(key="bayes").select("hard")
         self.save_exam("Second exam", days=7)
         self.app.run()
@@ -62,6 +63,32 @@ class TestApp(unittest.TestCase):
         self.assertEqual([exam["title"] for exam in exams], ["First exam", "Second exam"])
         self.assertEqual(exams[0]["student_evidence"]["BayesDifficulty"], "medium")
         self.assertEqual(exams[1]["student_evidence"]["BayesDifficulty"], "hard")
+
+    def test_select_and_edit_only_the_selected_exam(self):
+        self.save_exam("First exam")
+        self.app.selectbox(key="selected_exam").select(None).run()
+        self.save_exam("Second exam", days=7)
+        self.app.selectbox(key="selected_exam").select(0).run()
+        self.assertEqual(self.app.text_input(key="exam_title").value, "First exam")
+        self.assertEqual(self.app.date_input(key="exam_date").value, date.today() + timedelta(days=4))
+        self.app.session_state["recommendation"] = {"action": "Rest"}
+        self.app.selectbox(key="bayes").select("hard").run()
+        self.assertIsNone(self.app.session_state["recommendation"])
+        self.save_exam("Updated exam", days=6)
+        exams = self.app.session_state["exams"]
+        self.assertEqual(len(exams), 2)
+        self.assertEqual(exams[0]["title"], "Updated exam")
+        self.assertEqual(exams[0]["student_evidence"]["BayesDifficulty"], "hard")
+        self.assertEqual(exams[1]["title"], "Second exam")
+        self.app.selectbox(key="selected_exam").select(1).run()
+        self.assertEqual(self.app.selectbox(key="bayes").value, "medium")
+        self.assertFalse(self.app.exception)
+
+    def test_invalid_edit_preserves_saved_exam(self):
+        self.save_exam()
+        self.save_exam("   ")
+        self.assertEqual(self.app.session_state["exams"][0]["title"], "COSC 329")
+        self.assertEqual(self.app.error[0].value, "Enter an exam title.")
 
 
 if __name__ == "__main__":
