@@ -18,6 +18,8 @@ def initialize_session():
         load_selected_exam()
     if "exam_title" not in st.session_state:
         load_selected_exam()
+    if "pending_view" in st.session_state:
+        st.session_state.active_tab = st.session_state.pop("pending_view")
 
 
 def load_selected_exam():
@@ -34,6 +36,7 @@ def load_selected_exam():
     ]:
         st.session_state[key] = evidence.get(variable, "medium")
     st.session_state.recommendation = None
+    st.session_state.active_tab = "Exam details"
 
 
 def start_new_exam():
@@ -73,7 +76,8 @@ def render_exam_form():
     dirty = exam is None or exam != saved
     if dirty:
         st.session_state.recommendation = None
-    if st.button("Save exam", type="primary", key="save_exam"):
+    save_label = "Save and continue" if selected is None else "Save changes and continue"
+    if st.button(save_label, type="primary", key="save_exam"):
         if error_message:
             st.error(error_message)
         else:
@@ -84,6 +88,7 @@ def render_exam_form():
                 st.session_state.exams[selected] = exam
             st.session_state.recommendation = None
             st.session_state.save_message = "Exam saved."
+            st.session_state.pending_view = "Recommendation"
             st.rerun()
     if "save_message" in st.session_state:
         st.success(st.session_state.pop("save_message"))
@@ -174,14 +179,12 @@ def render_explanation(result):
 
 
 def main():
-    st.set_page_config(page_title="Bayesian Study Planner", layout="wide")
+    st.set_page_config(page_title="Bayesian Study Planner", layout="centered")
     initialize_session()
     st.title("Bayesian Study Planner")
     st.write("Choose a study action based on your understanding, exam date, and stress.")
-    st.caption("Exams stay in this browser session. Reloading the page or restarting the app clears them.")
-    with st.sidebar:
-        st.header("Your exams")
-        st.button("Add exam", key="add_exam", on_click=start_new_exam)
+    saved_exams, add_exam = st.columns([3, 1], vertical_alignment="bottom")
+    with saved_exams:
         if st.session_state.exams:
             labels = {None: "New exam"}
             for index, exam in enumerate(st.session_state.exams):
@@ -191,19 +194,24 @@ def main():
                 placeholder="New exam", key="selected_exam", on_change=load_selected_exam
             )
         else:
-            st.caption("No saved exams yet. Enter your first exam below.")
+            st.write("Start by adding your first exam below.")
+    with add_exam:
+        st.button("Add exam", key="add_exam", on_click=start_new_exam, width="stretch")
+    if st.session_state.exams:
         st.caption("Save changes before switching exams. Unsaved edits are discarded when you switch.")
 
-    inputs, results = st.columns([1, 1.2], gap="large")
+    inputs, results = st.tabs(
+        ["Exam details", "Recommendation"], key="active_tab", on_change="rerun"
+    )
     with inputs:
         st.subheader("Add an exam" if st.session_state.selected_exam is None else "Edit exam")
         exam, dirty = render_exam_form()
     with results:
         st.subheader("Today's recommendation")
         render_recommendation(exam, dirty)
-        st.divider()
-        st.subheader("Calendar")
-        st.caption("Calendar preview and Google Calendar saving are coming in a later milestone.")
+        st.caption("This is a study recommendation. No calendar event is created.")
+    st.divider()
+    st.caption("Exams stay in this browser session. Reloading the page or restarting the app clears them.")
 
 
 if __name__ == "__main__":

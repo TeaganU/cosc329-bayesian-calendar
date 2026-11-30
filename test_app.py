@@ -26,6 +26,7 @@ class TestApp(unittest.TestCase):
         self.assertEqual(exam["title"], "COSC 329")
         self.assertEqual(exam["date"], date.today() + timedelta(days=4))
         self.assertEqual(exam["time"], time(14))
+        self.assertEqual(self.app.session_state["active_tab"], "Recommendation")
 
     def test_reject_blank_title(self):
         self.save_exam("   ")
@@ -57,6 +58,7 @@ class TestApp(unittest.TestCase):
         self.app.run()
         self.app.button(key="add_exam").click().run()
         self.assertEqual(self.app.text_input(key="exam_title").value, "")
+        self.assertEqual(self.app.session_state["active_tab"], "Exam details")
         self.app.radio(key="bayes").set_value("hard")
         self.save_exam("Second exam", days=7)
         self.app.run()
