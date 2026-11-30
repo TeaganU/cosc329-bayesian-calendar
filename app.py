@@ -1,4 +1,24 @@
+from datetime import date, time, timedelta
+
 import streamlit as st
+
+from exams import create_exam
+
+
+def render_exam_form():
+    with st.form("exam_form"):
+        title = st.text_input("Exam title", key="exam_title")
+        exam_date = st.date_input(
+            "Exam date", value=date.today() + timedelta(days=4), key="exam_date"
+        )
+        exam_time = st.time_input("Exam time", value=time(9), key="exam_time")
+        submitted = st.form_submit_button("Save exam", type="primary")
+    if submitted:
+        try:
+            st.session_state.exam = create_exam(title, exam_date, exam_time)
+            st.success("Exam saved.")
+        except ValueError as error:
+            st.error(str(error))
 
 
 def main():
@@ -9,7 +29,11 @@ def main():
     inputs, results = st.columns([1, 1.2], gap="large")
     with inputs:
         st.subheader("Your exam")
-        st.info("Exam entry will appear here.")
+        render_exam_form()
+        if "exam" in st.session_state:
+            exam = st.session_state.exam
+            st.write(f"Saved exam: {exam['title']}")
+            st.caption(f"{exam['date']:%B %d, %Y} at {exam['time']:%H:%M}")
     with results:
         st.subheader("Today's recommendation")
         st.info("Add an exam to get started.")

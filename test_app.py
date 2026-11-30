@@ -1,0 +1,40 @@
+import unittest
+from datetime import date, time, timedelta
+from pathlib import Path
+
+from streamlit.testing.v1 import AppTest
+
+
+class TestApp(unittest.TestCase):
+    def setUp(self):
+        self.app = AppTest.from_file(
+            str(Path(__file__).with_name("app.py")), default_timeout=15
+        ).run()
+
+    def save_exam(self, title="COSC 329", days=4):
+        self.app.text_input(key="exam_title").set_value(title)
+        self.app.date_input(key="exam_date").set_value(date.today() + timedelta(days=days))
+        self.app.time_input(key="exam_time").set_value(time(14))
+        self.app.button[0].click().run()
+
+    def test_save_exam_details(self):
+        self.save_exam("  COSC 329  ")
+        self.assertFalse(self.app.exception)
+        exam = self.app.session_state["exam"]
+        self.assertEqual(exam["title"], "COSC 329")
+        self.assertEqual(exam["date"], date.today() + timedelta(days=4))
+        self.assertEqual(exam["time"], time(14))
+
+    def test_reject_blank_title(self):
+        self.save_exam("   ")
+        self.assertEqual(self.app.error[0].value, "Enter an exam title.")
+        self.assertNotIn("exam", self.app.session_state)
+
+    def test_reject_past_date(self):
+        self.save_exam(days=-1)
+        self.assertEqual(self.app.error[0].value, "Exam date cannot be before today.")
+        self.assertNotIn("exam", self.app.session_state)
+
+
+if __name__ == "__main__":
+    unittest.main()
