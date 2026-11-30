@@ -47,17 +47,24 @@ class TestPlanner(unittest.TestCase):
         self.assertIn("Days remaining: 4 (moderate)", output.getvalue())
 
     def test_reject_invalid_inputs_before_inference(self):
-        cases = [("--exam-date", "2026-02-29"), ("--exam-date", "2026-11-29"),
-                 ("--today", "yesterday"), ("--bayes", "unknown"),
-                 ("--stress", "unknown")]
-        for option, value in cases:
+        date_message = "Use a valid date in YYYY-MM-DD format."
+        cases = [
+            ("--exam-date", "2026-02-29", f"argument --exam-date: {date_message}"),
+            ("--exam-date", "2026-11-29", "Exam date cannot be before today."),
+            ("--today", "yesterday", f"argument --today: {date_message}"),
+            ("--bayes", "unknown", "argument --bayes: invalid choice"),
+            ("--stress", "unknown", "argument --stress: invalid choice")
+        ]
+        for option, value, message in cases:
             with self.subTest(option=option, value=value):
                 arguments = self.arguments.copy()
                 arguments[arguments.index(option) + 1] = value
+                output = io.StringIO()
                 with patch("planner.build_model") as build_model:
-                    with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as error:
+                    with redirect_stderr(output), self.assertRaises(SystemExit) as error:
                         main(arguments)
                     self.assertEqual(error.exception.code, 2)
+                    self.assertIn(message, output.getvalue())
                     build_model.assert_not_called()
 
 

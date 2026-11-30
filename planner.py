@@ -6,12 +6,20 @@ from exam_dates import get_exam_timing, parse_date
 from model import build_model, infer_student
 
 
+def parse_date_argument(value):
+    # Preserve date validation messages in command-line errors
+    try:
+        return parse_date(value)
+    except ValueError as error:
+        raise argparse.ArgumentTypeError(str(error)) from error
+
+
 def main(argv=None):
     # Read the exam date and student evidence
     parser = argparse.ArgumentParser(description="Recommend a study action for today.")
-    parser.add_argument("--exam-date", required=True, type=parse_date, metavar="YYYY-MM-DD")
+    parser.add_argument("--exam-date", required=True, type=parse_date_argument, metavar="YYYY-MM-DD")
     parser.add_argument(
-        "--today", type=parse_date, metavar="YYYY-MM-DD",
+        "--today", type=parse_date_argument, metavar="YYYY-MM-DD",
         help="override the computer's local date for a repeatable demonstration"
     )
     difficulties = ["easy", "medium", "hard"]
