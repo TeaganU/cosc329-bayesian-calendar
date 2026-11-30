@@ -24,7 +24,7 @@ Rather than scheduling study time equally across all topics, the system will use
 
 The Bayesian network and inference are implemented. The model has 7 variables, each with 3 states. It estimates exam readiness and cramming risk using the student's difficulty with 3 concepts, days remaining, and current stress.
 
-Expected utility, action selection, and Google Calendar integration are still to be implemented.
+Expected utility and action selection are also implemented. The system compares focused study, light review, and rest, then selects the action with the highest expected utility. Exam-date handling and Google Calendar integration are still to be implemented.
 
 ## Setup and Running
 
@@ -35,15 +35,17 @@ python -m pip install -r requirements.txt
 python demo.py
 ```
 
-The demo prints the input evidence, joint probabilities, and individual probabilities for an advanced student, a student with mixed understanding, and a struggling student. It does not create any calendar events.
+The demo prints the input evidence, probabilities, expected utility of each action, and selected action for three students. Days remaining and current stress are kept at moderate and medium, so only concept difficulty changes. It does not create any calendar events.
 
 ## Code Organization
 
 - `model.py`: Defines the network and CPTs, validates the model, and runs inference.
+- `decision.py`: Defines the actions and utility values, calculates expected utilities, and selects the best action.
 - `demo.py`: Defines the student scenarios and displays their results.
 - `test_model.py`: Checks the CPTs, inference results, and model behaviour.
+- `test_decision.py`: Checks utility calculations, action selection, ties, and changing difficulty.
 
-The model functions return results without printing or writing files. The demo handles the output, so the model can also be used by the decision and calendar code later.
+The model and decision functions return results without printing or writing files. The decision code receives the joint distribution and does not build or query the network. The demo connects the two and handles the output. Calendar access will be separate.
 
 ## Model Variables
 
@@ -105,13 +107,67 @@ P(ExamReadiness, CrammingRisk | evidence)
 
 The result contains all 9 combinations of readiness and risk. Keeping the joint distribution allows the utility calculation to use both variables together later. The demo also sums over each variable to display the individual distributions.
 
+## Actions and Utility
+
+| Action | Duration | Intended use |
+| --- | --- | --- |
+| Rest | 0 minutes | Add no study session today |
+| Light review | 60 minutes | Review material the student partly understands |
+| Focused study | 120 minutes | Spend more time working through difficult material |
+
+These are recommendations at this stage. Rest does not remove calendar events.
+
+The utility function is:
+
+```text
+U(action, readiness, risk) = preparation benefit(action, readiness)
+                          - stress cost(action, risk)
+```
+
+Preparation benefits are scored as follows:
+
+| Action | Low readiness | Medium readiness | High readiness |
+| --- | --- | --- | --- |
+| Rest | 0 | 0 | 0 |
+| Light review | 4 | 6 | 0 |
+| Focused study | 10 | 7 | 0 |
+
+Focused study has the largest benefit when readiness is low. Light review is most useful at medium readiness, where the student already has some understanding. Both have zero additional benefit at high readiness in this simple model. Rest adds no preparation benefit.
+
+Stress costs depend on the inferred cramming risk:
+
+| Action | Low risk | Medium risk | High risk |
+| --- | --- | --- | --- |
+| Rest | 0 | -1 | -2 |
+| Light review | 1 | 2 | 3 |
+| Focused study | 3 | 5 | 7 |
+
+Longer sessions have a higher stress cost. Higher cramming risk increases that cost. The negative costs for rest represent short-term stress relief, so subtracting them adds utility. The scores use the same utility scale, with one preparation point balancing one stress point. They are handcrafted preferences, not probabilities or predicted grade changes.
+
+The values favour focused study when the student has substantial gaps, light review when they have partial understanding, and rest when extra study has little benefit. For example, at low readiness and high risk, focused study has utility 10 - 7 = 3, review has 4 - 3 = 1, and rest has 0 - (-2) = 2. At medium readiness and high risk, review has the highest utility of 6 - 3 = 3.
+
+For each action, the system uses all nine outcomes in the joint distribution:
+
+```text
+EU(action) = sum_readiness sum_risk P(readiness, risk | evidence)
+                                  * U(action, readiness, risk)
+```
+
+`get_meu_action(belief)` returns the selected action and all three expected utilities. It selects the largest value before rounding for display. Exact ties prefer rest, then light review, then focused study, following their increasing duration. It does not select an action using only the most likely state.
+
+This additive utility can also be calculated from the two marginal distributions. We use the joint distribution directly to keep the expected-utility calculation explicit.
+
+Cramming risk combines readiness, time, and stress. Here it is used as an indication of stress burden, not a separate measurement of current stress. The model does not simulate how an action changes future readiness or cramming risk. In particular, rest is given short-term relief without modelling the cost of postponing study. These assumptions limit the recommendations and should be discussed in the report.
+
 ## Testing
 
 ```sh
 python -m unittest -v
 ```
 
-The tests check valid CPTs, a hand-calculated joint distribution, missing evidence, invalid evidence, and the effect of changing inputs. They cover all 243 complete input combinations when checking normalization and the effect of urgency and stress. They also check that increasing any concept's difficulty reduces the probability of high readiness.
+The model tests check valid CPTs, a hand-calculated joint distribution, missing evidence, invalid evidence, and the effect of changing inputs. They cover all 243 complete input combinations when checking normalization and the effect of urgency and stress. They also check that increasing any concept's difficulty reduces the probability of high readiness.
+
+The decision tests check hand-calculated expected utilities, reordered variable/state labels, uncertainty, exact ties, stress costs, and different actions for different difficulties. Across all 243 complete inputs, they check finite utilities and selection of a maximum-utility action.
 
 For example, with all concepts easy, far from the exam, and low stress:
 
@@ -122,10 +178,18 @@ P(readiness=low, risk=high | evidence) = 0.05 * 0.15 = 0.0075
 
 Expected demo results:
 
-| Scenario | P(high readiness) | P(high cramming risk) |
-| --- | --- | --- |
-| Advanced student | 0.8000 | 0.0625 |
-| Mixed understanding | 0.2000 | 0.3050 |
-| Struggling student | 0.0200 | 0.8160 |
+| Scenario | P(high readiness) | P(high cramming risk) | EU(rest) | EU(review) | EU(focused) | Selected action |
+| --- | --- | --- | --- | --- | --- | --- |
+| Advanced student | 0.8000 | 0.1825 | 0.7300 | -0.6300 | -2.9100 | Rest |
+| Mixed understanding | 0.2000 | 0.3050 | 1.0100 | 2.1900 | 1.4800 | Light review |
+| Struggling student | 0.0200 | 0.4480 | 1.2640 | 2.0160 | 3.7320 | Focused study |
+
+For the mixed student, P(readiness) is [0.30, 0.50, 0.20] and P(risk) is [0.295, 0.400, 0.305]. As a hand check for light review:
+
+```text
+Expected preparation benefit = 0.30 * 4 + 0.50 * 6 + 0.20 * 0 = 4.20
+Expected stress cost = 0.295 * 1 + 0.400 * 2 + 0.305 * 3 = 2.01
+EU(light review) = 4.20 - 2.01 = 2.19
+```
 
 These checks show that inference follows the chosen CPTs and their intended behaviour. They do not establish that the probabilities accurately describe real students.
