@@ -90,6 +90,54 @@ class TestApp(unittest.TestCase):
         self.assertEqual(self.app.session_state["exams"][0]["title"], "COSC 329")
         self.assertEqual(self.app.error[0].value, "Enter an exam title.")
 
+    def test_difficulty_profiles_produce_expected_recommendations(self):
+        cases = [
+            (("easy", "easy", "easy"), "Rest", ["0.7300", "-0.6300", "-2.9100"]),
+            (("hard", "easy", "medium"), "Light review", ["1.0100", "2.1900", "1.4800"]),
+            (("hard", "hard", "hard"), "Focused study", ["1.2640", "2.0160", "3.7320"])
+        ]
+        for difficulties, action, utilities in cases:
+            with self.subTest(action=action):
+                for key, difficulty in zip(["bayes", "clustering", "utility"], difficulties):
+                    self.app.selectbox(key=key).select(difficulty)
+                self.save_exam()
+                self.app.button(key="recommend").click().run()
+                self.assertFalse(self.app.exception)
+                self.assertEqual(self.app.session_state["recommendation"]["action"], action)
+                self.assertIn(action, [heading.value for heading in self.app.subheader])
+                self.assertEqual(self.app.table[0].value["Expected utility"].tolist(), utilities)
+
+    def test_edit_requires_saving_before_recalculation(self):
+        self.save_exam()
+        self.app.button(key="recommend").click().run()
+        self.app.selectbox(key="stress").select("high").run()
+        self.assertIsNone(self.app.session_state["recommendation"])
+        self.assertTrue(self.app.button(key="recommend").disabled)
+        self.app.button(key="save_exam").click().run()
+        self.assertFalse(self.app.button(key="recommend").disabled)
+        self.app.button(key="recommend").click().run()
+        self.assertIsNotNone(self.app.session_state["recommendation"])
+
+    def test_switching_exams_clears_recommendation(self):
+        self.save_exam("First exam")
+        self.app.button(key="recommend").click().run()
+        self.app.selectbox(key="selected_exam").select(None).run()
+        self.assertIsNone(self.app.session_state["recommendation"])
+        self.save_exam("Second exam", days=7)
+        self.app.button(key="recommend").click().run()
+        self.assertEqual(self.app.metric[0].value, "7")
+        self.app.selectbox(key="selected_exam").select(0).run()
+        self.assertIsNone(self.app.session_state["recommendation"])
+        self.assertEqual(self.app.metric[0].value, "4")
+
+    def test_previous_day_recommendation_is_cleared(self):
+        self.save_exam()
+        self.app.button(key="recommend").click().run()
+        result = self.app.session_state["recommendation"]
+        result["date"] = date.today() - timedelta(days=1)
+        self.app.run()
+        self.assertIsNone(self.app.session_state["recommendation"])
+
 
 if __name__ == "__main__":
     unittest.main()

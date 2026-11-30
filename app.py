@@ -2,7 +2,9 @@ from datetime import date, time, timedelta
 
 import streamlit as st
 
-from exams import DIFFICULTY_STATES, STRESS_STATES, create_exam
+from decision import ACTION_MINUTES, get_meu_action
+from exams import DIFFICULTY_STATES, STRESS_STATES, create_exam, get_exam_evidence
+from model import build_model, infer_student
 
 
 def initialize_session():
@@ -75,6 +77,47 @@ def render_exam_form():
     return saved, dirty
 
 
+def render_recommendation(exam, dirty):
+    if exam is None:
+        st.info("Save an exam to get started.")
+        return
+    today = date.today()
+    st.write(f"Selected exam: {exam['title']}")
+    st.caption(f"{exam['date']:%B %d, %Y} at {exam['time']:%H:%M}")
+    try:
+        days, evidence = get_exam_evidence(exam, today)
+    except ValueError as error:
+        st.session_state.recommendation = None
+        st.error(str(error))
+        return
+    st.metric("Days remaining", days)
+    st.caption(f"Time category: {evidence['DaysRemaining']} | Today: {today:%B %d, %Y} (computer's local date)")
+    result = st.session_state.recommendation
+    if result is not None and result["date"] != today:
+        st.session_state.recommendation = None
+    if dirty:
+        st.info("Save your changes to use the updated exam details.")
+    if st.button("Recommend study action", disabled=dirty, type="primary", key="recommend"):
+        belief = infer_student(build_model(), evidence)
+        action, utilities = get_meu_action(belief)
+        st.session_state.recommendation = {
+            "date": today, "belief": belief, "action": action, "utilities": utilities
+        }
+    result = st.session_state.recommendation
+    if result is None:
+        return
+    action = result["action"]
+    st.subheader(action)
+    if action == "Rest":
+        st.write("0 minutes. No study session recommended today.")
+    else:
+        st.write(f"{ACTION_MINUTES[action]} minutes of {action.lower()} today.")
+    st.table([
+        {"Action": name, "Minutes": ACTION_MINUTES[name], "Expected utility": f"{value:.4f}"}
+        for name, value in result["utilities"].items()
+    ])
+
+
 def main():
     st.set_page_config(page_title="Bayesian Study Planner", layout="wide")
     initialize_session()
@@ -98,13 +141,7 @@ def main():
         exam, dirty = render_exam_form()
     with results:
         st.subheader("Today's recommendation")
-        if exam is None:
-            st.info("Save an exam to get started.")
-        elif dirty:
-            st.info("Save your changes to use the updated exam details.")
-        else:
-            st.write(f"Selected exam: {exam['title']}")
-            st.caption(f"{exam['date']:%B %d, %Y} at {exam['time']:%H:%M}")
+        render_recommendation(exam, dirty)
         st.divider()
         st.subheader("Calendar")
         st.caption("Calendar preview and Google Calendar saving are coming in a later milestone.")
