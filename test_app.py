@@ -38,9 +38,9 @@ class TestApp(unittest.TestCase):
         self.assertEqual(self.app.session_state["exams"], [])
 
     def test_save_student_evidence(self):
-        self.app.selectbox(key="bayes").select("hard")
-        self.app.selectbox(key="clustering").select("easy")
-        self.app.selectbox(key="stress").select("high")
+        self.app.radio(key="bayes").set_value("hard")
+        self.app.radio(key="clustering").set_value("easy")
+        self.app.radio(key="stress").set_value("high")
         self.save_exam()
         exam = self.app.session_state["exams"][0]
         days, evidence = get_exam_evidence(exam)
@@ -57,7 +57,7 @@ class TestApp(unittest.TestCase):
         self.app.run()
         self.app.button(key="add_exam").click().run()
         self.assertEqual(self.app.text_input(key="exam_title").value, "")
-        self.app.selectbox(key="bayes").select("hard")
+        self.app.radio(key="bayes").set_value("hard")
         self.save_exam("Second exam", days=7)
         self.app.run()
         exams = self.app.session_state["exams"]
@@ -73,7 +73,7 @@ class TestApp(unittest.TestCase):
         self.assertEqual(self.app.text_input(key="exam_title").value, "First exam")
         self.assertEqual(self.app.date_input(key="exam_date").value, date.today() + timedelta(days=4))
         self.app.session_state["recommendation"] = {"action": "Rest"}
-        self.app.selectbox(key="bayes").select("hard").run()
+        self.app.radio(key="bayes").set_value("hard").run()
         self.assertIsNone(self.app.session_state["recommendation"])
         self.save_exam("Updated exam", days=6)
         exams = self.app.session_state["exams"]
@@ -82,7 +82,7 @@ class TestApp(unittest.TestCase):
         self.assertEqual(exams[0]["student_evidence"]["BayesDifficulty"], "hard")
         self.assertEqual(exams[1]["title"], "Second exam")
         self.app.selectbox(key="selected_exam").select(1).run()
-        self.assertEqual(self.app.selectbox(key="bayes").value, "medium")
+        self.assertEqual(self.app.radio(key="bayes").value, "medium")
         self.assertFalse(self.app.exception)
 
     def test_invalid_edit_preserves_saved_exam(self):
@@ -100,7 +100,7 @@ class TestApp(unittest.TestCase):
         for difficulties, action, utilities in cases:
             with self.subTest(action=action):
                 for key, difficulty in zip(["bayes", "clustering", "utility"], difficulties):
-                    self.app.selectbox(key=key).select(difficulty)
+                    self.app.radio(key=key).set_value(difficulty)
                 self.save_exam()
                 self.app.button(key="recommend").click().run()
                 self.assertFalse(self.app.exception)
@@ -111,7 +111,7 @@ class TestApp(unittest.TestCase):
     def test_edit_requires_saving_before_recalculation(self):
         self.save_exam()
         self.app.button(key="recommend").click().run()
-        self.app.selectbox(key="stress").select("high").run()
+        self.app.radio(key="stress").set_value("high").run()
         self.assertIsNone(self.app.session_state["recommendation"])
         self.assertTrue(self.app.button(key="recommend").disabled)
         self.app.button(key="save_exam").click().run()
@@ -140,8 +140,8 @@ class TestApp(unittest.TestCase):
         self.assertIsNone(self.app.session_state["recommendation"])
 
     def test_explanation_shows_inferred_probabilities_and_limits(self):
-        self.app.selectbox(key="bayes").select("hard")
-        self.app.selectbox(key="clustering").select("easy")
+        self.app.radio(key="bayes").set_value("hard")
+        self.app.radio(key="clustering").set_value("easy")
         self.save_exam()
         self.app.button(key="recommend").click().run()
         self.assertEqual(self.app.expander[0].label, "Why this recommendation?")

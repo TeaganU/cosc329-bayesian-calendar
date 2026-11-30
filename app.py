@@ -50,12 +50,17 @@ def render_exam_form():
         exam_time = st.time_input("Start time (24-hour)", key="exam_time", step=900)
     if exam_date is not None and exam_time is not None:
         st.caption(f"{exam_date:%A, %B %d, %Y} at {exam_time:%I:%M %p}")
-    st.write("How difficult do you currently find each concept?")
+    st.markdown("**How do you feel about each concept?**")
+    st.caption("Easy: I can solve problems independently. Medium: I need some review. Hard: I need help getting started.")
     student_evidence = {
-        "BayesDifficulty": st.selectbox("Bayesian inference", DIFFICULTY_STATES, key="bayes"),
-        "ClusteringDifficulty": st.selectbox("Clustering", DIFFICULTY_STATES, key="clustering"),
-        "UtilityDifficulty": st.selectbox("Expected utility", DIFFICULTY_STATES, key="utility"),
-        "CurrentStress": st.selectbox("Current stress", STRESS_STATES, key="stress")
+        "BayesDifficulty": st.radio("Bayesian inference", DIFFICULTY_STATES, format_func=str.capitalize, horizontal=True, key="bayes"),
+        "ClusteringDifficulty": st.radio("Clustering", DIFFICULTY_STATES, format_func=str.capitalize, horizontal=True, key="clustering"),
+        "UtilityDifficulty": st.radio("Expected utility", DIFFICULTY_STATES, format_func=str.capitalize, horizontal=True, key="utility"),
+        "CurrentStress": st.radio(
+            "How stressed do you feel today?", STRESS_STATES,
+            format_func=str.capitalize, horizontal=True, key="stress",
+            help="Low: calm. Medium: some pressure. High: overwhelmed."
+        )
     }
     selected = st.session_state.selected_exam
     saved = st.session_state.exams[selected] if selected is not None else None
