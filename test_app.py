@@ -53,6 +53,19 @@ class TestApp(unittest.TestCase):
         })
         self.assertNotIn("DaysRemaining", exam["student_evidence"])
 
+    def test_form_uses_student_friendly_wording(self):
+        skill_labels = {
+            "bayes": "Updating a probability when you learn something new",
+            "clustering": "Grouping similar data points",
+            "utility": "Comparing the benefits and costs of a choice"
+        }
+        for key, label in skill_labels.items():
+            radio = self.app.radio(key=key)
+            self.assertEqual(radio.label, label)
+            self.assertEqual(radio.options, ["Confident", "Need review", "Need help"])
+        stress = self.app.radio(key="stress")
+        self.assertEqual(stress.options, ["Calm", "Some pressure", "Overwhelmed"])
+
     def test_preserve_multiple_exams_across_reruns(self):
         self.save_exam("First exam")
         self.app.run()

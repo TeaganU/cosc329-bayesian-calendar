@@ -7,6 +7,19 @@ from exams import DIFFICULTY_STATES, STRESS_STATES, create_exam, get_exam_eviden
 from model import build_model, infer_student
 
 
+DIFFICULTY_LABELS = {
+    "easy": "Confident",
+    "medium": "Need review",
+    "hard": "Need help"
+}
+
+STRESS_LABELS = {
+    "low": "Calm",
+    "medium": "Some pressure",
+    "high": "Overwhelmed"
+}
+
+
 def initialize_session():
     # Keep exams in the active browser session without writing personal data to disk
     if "exams" not in st.session_state:
@@ -50,19 +63,27 @@ def render_exam_form():
     with date_column:
         exam_date = st.date_input("Exam date", key="exam_date", format="DD/MM/YYYY")
     with time_column:
-        exam_time = st.time_input("Start time (24-hour)", key="exam_time", step=900)
+        exam_time = st.time_input("Exam start time", key="exam_time", step=900)
     if exam_date is not None and exam_time is not None:
         st.caption(f"{exam_date:%A, %B %d, %Y} at {exam_time:%I:%M %p}")
-    st.markdown("**How do you feel about each concept?**")
-    st.caption("Easy: I can solve problems independently. Medium: I need some review. Hard: I need help getting started.")
+    st.markdown("**How confident do you feel with these skills?**")
+    st.caption("Choose the answer that best describes what you could do without notes.")
     student_evidence = {
-        "BayesDifficulty": st.radio("Bayesian inference", DIFFICULTY_STATES, format_func=str.capitalize, horizontal=True, key="bayes"),
-        "ClusteringDifficulty": st.radio("Clustering", DIFFICULTY_STATES, format_func=str.capitalize, horizontal=True, key="clustering"),
-        "UtilityDifficulty": st.radio("Expected utility", DIFFICULTY_STATES, format_func=str.capitalize, horizontal=True, key="utility"),
+        "BayesDifficulty": st.radio(
+            "Updating a probability when you learn something new", DIFFICULTY_STATES,
+            format_func=DIFFICULTY_LABELS.get, horizontal=True, key="bayes"
+        ),
+        "ClusteringDifficulty": st.radio(
+            "Grouping similar data points", DIFFICULTY_STATES,
+            format_func=DIFFICULTY_LABELS.get, horizontal=True, key="clustering"
+        ),
+        "UtilityDifficulty": st.radio(
+            "Comparing the benefits and costs of a choice", DIFFICULTY_STATES,
+            format_func=DIFFICULTY_LABELS.get, horizontal=True, key="utility"
+        ),
         "CurrentStress": st.radio(
             "How stressed do you feel today?", STRESS_STATES,
-            format_func=str.capitalize, horizontal=True, key="stress",
-            help="Low: calm. Medium: some pressure. High: overwhelmed."
+            format_func=STRESS_LABELS.get, horizontal=True, key="stress"
         )
     }
     selected = st.session_state.selected_exam
