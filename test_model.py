@@ -3,7 +3,7 @@ from itertools import product
 
 import numpy as np
 
-from model import build_model, infer_student
+from model import ANSWER_VARIABLES, build_model, infer_difficulties, infer_student
 
 
 class TestModel(unittest.TestCase):
@@ -22,13 +22,38 @@ class TestModel(unittest.TestCase):
 
     def test_valid_cpts(self):
         self.assertTrue(self.model.check_model())
-        self.assertEqual(len(self.model.nodes()), 7)
+        self.assertEqual(len(self.model.nodes()), 10)
         for cpd in self.model.get_cpds():
             self.assertEqual(cpd.variable_card, 3)
             values = cpd.get_values()
             self.assertTrue(np.all(values >= 0))
             self.assertTrue(np.all(values <= 1))
             np.testing.assert_allclose(values.sum(axis=0), 1)
+
+    def test_answer_cpts_reflect_concept_difficulty(self):
+        pairs = [
+            ("BayesDifficulty", "BayesAnswer"),
+            ("ClusteringDifficulty", "ClusteringAnswer"),
+            ("UtilityDifficulty", "UtilityAnswer")
+        ]
+        for difficulty, answer in pairs:
+            with self.subTest(answer=answer):
+                cpd = self.model.get_cpds(answer)
+                correct = cpd.get_value(**{answer: "correct", difficulty: "easy"})
+                medium = cpd.get_value(**{answer: "correct", difficulty: "medium"})
+                hard = cpd.get_value(**{answer: "correct", difficulty: "hard"})
+                self.assertGreater(correct, medium)
+                self.assertGreater(medium, hard)
+
+    def test_answers_update_hidden_difficulties(self):
+        evidence = {
+            answer: "correct" for answer in ANSWER_VARIABLES
+        }
+        difficulties = infer_difficulties(self.model, evidence)
+        for result in difficulties.values():
+            self.assertAlmostEqual(result.get_value(**{result.variables[0]: "easy"}), 9 / 14)
+            self.assertAlmostEqual(result.get_value(**{result.variables[0]: "medium"}), 2 / 7)
+            self.assertAlmostEqual(result.get_value(**{result.variables[0]: "hard"}), 1 / 14)
 
     def test_hand_calculated_query(self):
         result = infer_student(self.model, self.evidence)
