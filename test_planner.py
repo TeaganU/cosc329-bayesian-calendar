@@ -11,16 +11,16 @@ class TestPlanner(unittest.TestCase):
     def setUp(self):
         self.arguments = [
             "--exam-date", "2026-12-04", "--today", "2026-11-30",
-            "--bayes", "hard", "--clustering", "easy",
-            "--utility", "medium", "--stress", "medium"
+            "--bayes-answer", "incorrect", "--clustering-answer", "correct",
+            "--utility-answer", "not_sure", "--stress", "medium"
         ]
 
     def test_date_drives_inference_and_action(self):
         # Compare the documented mixed student across time categories
         cases = [
-            ("2026-12-02", "2 (near)", "Light review", "1.3450", "1.8550", "0.8100"),
-            ("2026-12-04", "4 (moderate)", "Light review", "1.0100", "2.1900", "1.4800"),
-            ("2026-12-07", "7 (far)", "Light review", "0.6900", "2.5100", "2.1200")
+            ("2026-12-02", "2 (near)", "Light review", "1.3781", "1.7124", "1.1778"),
+            ("2026-12-04", "4 (moderate)", "Light review", "1.0572", "2.0333", "1.8195"),
+            ("2026-12-07", "7 (far)", "Focused study", "0.7258", "2.3647", "2.4823")
         ]
         for exam_date, timing, action, rest, review, focused in cases:
             with self.subTest(exam_date=exam_date):
@@ -52,7 +52,7 @@ class TestPlanner(unittest.TestCase):
             ("--exam-date", "2026-02-29", f"argument --exam-date: {date_message}"),
             ("--exam-date", "2026-11-29", "Exam date cannot be before today."),
             ("--today", "yesterday", f"argument --today: {date_message}"),
-            ("--bayes", "unknown", "argument --bayes: invalid choice"),
+            ("--bayes-answer", "unknown", "argument --bayes-answer: invalid choice"),
             ("--stress", "unknown", "argument --stress: invalid choice")
         ]
         for option, value, message in cases:

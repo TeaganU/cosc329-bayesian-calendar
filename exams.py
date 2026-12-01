@@ -1,6 +1,6 @@
 from exam_dates import get_exam_timing
 
-DIFFICULTY_STATES = ["easy", "medium", "hard"]
+ANSWER_STATES = ["incorrect", "correct", "not_sure"]
 STRESS_STATES = ["low", "medium", "high"]
 
 
@@ -12,9 +12,9 @@ def create_exam(title, exam_date, exam_time, student_evidence, today=None):
     if exam_date is None or exam_time is None:
         raise ValueError("Enter an exam date and time.")
     get_exam_timing(exam_date, today)
-    for variable in ["BayesDifficulty", "ClusteringDifficulty", "UtilityDifficulty"]:
-        if student_evidence.get(variable) not in DIFFICULTY_STATES:
-            raise ValueError("Choose easy, medium, or hard for each concept.")
+    for variable in ["BayesAnswer", "ClusteringAnswer", "UtilityAnswer"]:
+        if student_evidence.get(variable) not in ANSWER_STATES:
+            raise ValueError("Answer every knowledge-check question.")
     if student_evidence.get("CurrentStress") not in STRESS_STATES:
         raise ValueError("Choose low, medium, or high for current stress.")
     return {

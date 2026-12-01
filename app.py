@@ -3,20 +3,112 @@ from datetime import date, time, timedelta
 import streamlit as st
 
 from decision import ACTION_MINUTES, get_meu_action
-from exams import DIFFICULTY_STATES, STRESS_STATES, create_exam, get_exam_evidence
-from model import build_model, infer_student
+from exams import STRESS_STATES, create_exam, get_exam_evidence
+from model import build_model, infer_difficulties, infer_student
 
-
-DIFFICULTY_LABELS = {
-    "easy": "Confident",
-    "medium": "Need review",
-    "hard": "Need help"
-}
 
 STRESS_LABELS = {
     "low": "Calm",
     "medium": "Some pressure",
     "high": "Overwhelmed"
+}
+
+CHECK_IN_QUESTIONS = [
+    {
+        "key": "bayes_answer",
+        "variable": "BayesAnswer",
+        "title": "1 of 3: Update the belief",
+        "question": (
+            "A software bug is uncommon. A failed test is more likely when the bug "
+            "exists than when it does not. The test just failed. What is the best conclusion?"
+        ),
+        "labels": {
+            "correct": "The bug is more likely, but it is not certain.",
+            "incorrect": "The bug definitely exists.",
+            "not_sure": "I'm not sure."
+        }
+    },
+    {
+        "key": "clustering_answer",
+        "variable": "ClusteringAnswer",
+        "title": "2 of 3: Find the closest group",
+        "question": (
+            "Points A = (1,1), B = (1,2), and C = (8,8). Agglomerative clustering "
+            "merges the closest pair first. Which pair should it merge?"
+        ),
+        "labels": {
+            "correct": "A and B",
+            "incorrect": "A and C",
+            "not_sure": "I'm not sure."
+        }
+    },
+    {
+        "key": "utility_answer",
+        "variable": "UtilityAnswer",
+        "title": "3 of 3: Choose the better plan",
+        "question": (
+            "Plan A has a 50% chance of utility 8 and a 50% chance of utility 0. "
+            "Plan B always has utility 3. Which plan has the higher expected utility?"
+        ),
+        "labels": {
+            "correct": "Plan A",
+            "incorrect": "Plan B",
+            "not_sure": "I'm not sure."
+        }
+    }
+]
+
+VARIABLE_DETAILS = {
+    "BayesDifficulty": {
+        "type": "Hidden", "states": ["easy", "medium", "hard"],
+        "purpose": "How difficult the student currently finds Bayesian reasoning.",
+        "connections": "Influences BayesAnswer and ExamReadiness."
+    },
+    "ClusteringDifficulty": {
+        "type": "Hidden", "states": ["easy", "medium", "hard"],
+        "purpose": "How difficult the student currently finds clustering.",
+        "connections": "Influences ClusteringAnswer and ExamReadiness."
+    },
+    "UtilityDifficulty": {
+        "type": "Hidden", "states": ["easy", "medium", "hard"],
+        "purpose": "How difficult the student currently finds expected utility.",
+        "connections": "Influences UtilityAnswer and ExamReadiness."
+    },
+    "BayesAnswer": {
+        "type": "Observed", "states": ["incorrect", "correct", "not sure"],
+        "purpose": "The scored result of the Bayesian reasoning question.",
+        "connections": "Provides evidence about BayesDifficulty."
+    },
+    "ClusteringAnswer": {
+        "type": "Observed", "states": ["incorrect", "correct", "not sure"],
+        "purpose": "The scored result of the clustering question.",
+        "connections": "Provides evidence about ClusteringDifficulty."
+    },
+    "UtilityAnswer": {
+        "type": "Observed", "states": ["incorrect", "correct", "not sure"],
+        "purpose": "The scored result of the expected-utility question.",
+        "connections": "Provides evidence about UtilityDifficulty."
+    },
+    "DaysRemaining": {
+        "type": "Observed", "states": ["near", "moderate", "far"],
+        "purpose": "Time remaining, calculated from the exam date.",
+        "connections": "Influences CrammingRisk."
+    },
+    "CurrentStress": {
+        "type": "Observed", "states": ["low", "medium", "high"],
+        "purpose": "The student's current reported stress.",
+        "connections": "Influences CrammingRisk."
+    },
+    "ExamReadiness": {
+        "type": "Hidden query", "states": ["low", "medium", "high"],
+        "purpose": "Estimated overall preparation for the exam.",
+        "connections": "Depends on all three concept difficulties and influences CrammingRisk."
+    },
+    "CrammingRisk": {
+        "type": "Hidden query", "states": ["low", "medium", "high"],
+        "purpose": "Estimated risk of stressful last-minute studying.",
+        "connections": "Depends on ExamReadiness, DaysRemaining, and CurrentStress."
+    }
 }
 
 
@@ -29,7 +121,7 @@ def initialize_session():
     if "pending_selection" in st.session_state:
         st.session_state.selected_exam = st.session_state.pop("pending_selection")
         load_selected_exam()
-    if "exam_title" not in st.session_state:
+    if "exam_title" not in st.session_state or "bayes_answer" not in st.session_state:
         load_selected_exam()
     if "pending_view" in st.session_state:
         st.session_state.active_tab = st.session_state.pop("pending_view")
@@ -43,11 +135,9 @@ def load_selected_exam():
     st.session_state.exam_title = exam.get("title", "")
     st.session_state.exam_date = exam.get("date", date.today() + timedelta(days=4))
     st.session_state.exam_time = exam.get("time", time(9))
-    for key, variable in [
-        ("bayes", "BayesDifficulty"), ("clustering", "ClusteringDifficulty"),
-        ("utility", "UtilityDifficulty"), ("stress", "CurrentStress")
-    ]:
-        st.session_state[key] = evidence.get(variable, "medium")
+    for question in CHECK_IN_QUESTIONS:
+        st.session_state[question["key"]] = evidence.get(question["variable"])
+    st.session_state.stress = evidence.get("CurrentStress", "medium")
     st.session_state.recommendation = None
     st.session_state.active_tab = "Exam details"
 
@@ -66,26 +156,24 @@ def render_exam_form():
         exam_time = st.time_input("Exam start time", key="exam_time", step=900)
     if exam_date is not None and exam_time is not None:
         st.caption(f"{exam_date:%A, %B %d, %Y} at {exam_time:%I:%M %p}")
-    st.markdown("**How confident do you feel with these skills?**")
-    st.caption("Choose the answer that best describes what you could do without notes.")
-    student_evidence = {
-        "BayesDifficulty": st.radio(
-            "Updating a probability when you learn something new", DIFFICULTY_STATES,
-            format_func=DIFFICULTY_LABELS.get, horizontal=True, key="bayes"
-        ),
-        "ClusteringDifficulty": st.radio(
-            "Grouping similar data points", DIFFICULTY_STATES,
-            format_func=DIFFICULTY_LABELS.get, horizontal=True, key="clustering"
-        ),
-        "UtilityDifficulty": st.radio(
-            "Comparing the benefits and costs of a choice", DIFFICULTY_STATES,
-            format_func=DIFFICULTY_LABELS.get, horizontal=True, key="utility"
-        ),
-        "CurrentStress": st.radio(
-            "How stressed do you feel today?", STRESS_STATES,
-            format_func=STRESS_LABELS.get, horizontal=True, key="stress"
-        )
-    }
+    st.markdown("**Quick learning check-in**")
+    st.caption(
+        "These answers are evidence. The Bayesian model uses them to estimate "
+        "concept difficulty, exam readiness, and cramming risk."
+    )
+    student_evidence = {}
+    for question in CHECK_IN_QUESTIONS:
+        with st.container(border=True):
+            st.markdown(f"**{question['title']}**")
+            student_evidence[question["variable"]] = st.radio(
+                question["question"], ["correct", "incorrect", "not_sure"],
+                format_func=question["labels"].get, index=None,
+                key=question["key"]
+            )
+    student_evidence["CurrentStress"] = st.radio(
+        "How stressed do you feel today?", STRESS_STATES,
+        format_func=STRESS_LABELS.get, horizontal=True, key="stress"
+    )
     selected = st.session_state.selected_exam
     saved = st.session_state.exams[selected] if selected is not None else None
     error_message = None
@@ -139,10 +227,13 @@ def render_recommendation(exam, dirty):
     if dirty:
         st.info("Save your changes to use the updated exam details.")
     if st.button("Recommend study action", disabled=dirty, type="primary", key="recommend"):
-        belief = infer_student(build_model(), evidence)
+        model = build_model()
+        belief = infer_student(model, evidence)
+        difficulties = infer_difficulties(model, evidence)
         action, utilities = get_meu_action(belief)
         st.session_state.recommendation = {
-            "date": today, "belief": belief, "action": action, "utilities": utilities
+            "date": today, "belief": belief, "difficulties": difficulties,
+            "action": action, "utilities": utilities
         }
     result = st.session_state.recommendation
     if result is None:
@@ -163,11 +254,27 @@ def render_recommendation(exam, dirty):
 def render_explanation(result):
     with st.expander("Why this recommendation?"):
         st.write(
-            "The planner estimates exam readiness and cramming risk, then compares "
+            "The planner uses the check-in answers to estimate concept difficulty, "
+            "exam readiness, and cramming risk. It then compares "
             "the preparation benefit and stress cost of each action across all nine possible outcomes. "
             "It selects the highest expected utility. Exact ties favour the shorter action."
         )
         st.code("Utility = preparation benefit - stress cost", language=None)
+        st.write("Estimated concept difficulty")
+        concept_names = {
+            "BayesDifficulty": "Bayesian reasoning",
+            "ClusteringDifficulty": "Clustering",
+            "UtilityDifficulty": "Expected utility"
+        }
+        st.table([
+            {
+                "Concept": concept_names[variable],
+                "Easy": f"{factor.get_value(**{variable: 'easy'}):.4f}",
+                "Medium": f"{factor.get_value(**{variable: 'medium'}):.4f}",
+                "Hard": f"{factor.get_value(**{variable: 'hard'}):.4f}"
+            }
+            for variable, factor in result["difficulties"].items()
+        ])
         belief = result["belief"]
         readiness = belief.marginalize(["CrammingRisk"], inplace=False)
         risk = belief.marginalize(["ExamReadiness"], inplace=False)
@@ -193,10 +300,50 @@ def render_explanation(result):
         ])
         st.write(
             "The probabilities and utility scores are handcrafted assumptions. "
+            "Three questions are only lightweight evidence of understanding. "
             "Readiness is an estimate of preparation, not a measured probability of passing. "
             "This is a recommendation for today: rest receives short-term stress relief, "
             "but the model does not estimate the future cost of postponing study."
         )
+
+
+def render_variable_details(exam):
+    with st.expander("View Bayesian variable details"):
+        variable = st.selectbox(
+            "Choose a variable", list(VARIABLE_DETAILS), key="variable_detail"
+        )
+        details = VARIABLE_DETAILS[variable]
+        st.write(f"Type: {details['type']}")
+        st.write(f"States: {', '.join(details['states'])}")
+        st.write(details["purpose"])
+        st.write(f"Connections: {details['connections']}")
+
+        evidence = {}
+        if exam is not None:
+            try:
+                _, evidence = get_exam_evidence(exam, date.today())
+            except ValueError:
+                evidence = exam["student_evidence"]
+        if variable in evidence:
+            st.info(f"Current evidence: {evidence[variable].replace('_', ' ')}")
+
+        result = st.session_state.recommendation
+        factor = None
+        if result is not None and variable in result["difficulties"]:
+            factor = result["difficulties"][variable]
+        elif result is not None and variable == "ExamReadiness":
+            factor = result["belief"].marginalize(["CrammingRisk"], inplace=False)
+        elif result is not None and variable == "CrammingRisk":
+            factor = result["belief"].marginalize(["ExamReadiness"], inplace=False)
+        if factor is not None:
+            st.write("Current inferred probabilities")
+            st.table([
+                {
+                    "State": state.replace("_", " "),
+                    "Probability": f"{factor.get_value(**{variable: state}):.4f}"
+                }
+                for state in factor.state_names[variable]
+            ])
 
 
 def main():
@@ -231,6 +378,7 @@ def main():
         st.subheader("Today's recommendation")
         render_recommendation(exam, dirty)
         st.caption("This is a study recommendation. No calendar event is created.")
+    render_variable_details(exam)
     st.divider()
     st.caption("Exams stay in this browser session. Reloading the page or restarting the app clears them.")
 

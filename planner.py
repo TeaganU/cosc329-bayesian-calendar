@@ -22,10 +22,10 @@ def main(argv=None):
         "--today", type=parse_date_argument, metavar="YYYY-MM-DD",
         help="override the computer's local date for a repeatable demonstration"
     )
-    difficulties = ["easy", "medium", "hard"]
-    parser.add_argument("--bayes", required=True, choices=difficulties)
-    parser.add_argument("--clustering", required=True, choices=difficulties)
-    parser.add_argument("--utility", required=True, choices=difficulties)
+    answers = ["incorrect", "correct", "not_sure"]
+    parser.add_argument("--bayes-answer", required=True, choices=answers)
+    parser.add_argument("--clustering-answer", required=True, choices=answers)
+    parser.add_argument("--utility-answer", required=True, choices=answers)
     parser.add_argument("--stress", required=True, choices=["low", "medium", "high"])
     args = parser.parse_args(argv)
     today = args.today if args.today is not None else date.today()
@@ -35,9 +35,9 @@ def main(argv=None):
         parser.error(str(error))
 
     evidence = {
-        "BayesDifficulty": args.bayes,
-        "ClusteringDifficulty": args.clustering,
-        "UtilityDifficulty": args.utility,
+        "BayesAnswer": args.bayes_answer,
+        "ClusteringAnswer": args.clustering_answer,
+        "UtilityAnswer": args.utility_answer,
         "DaysRemaining": category,
         "CurrentStress": args.stress
     }
