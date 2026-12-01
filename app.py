@@ -13,6 +13,18 @@ STRESS_LABELS = {
     "high": "Overwhelmed"
 }
 
+ANSWER_LABELS = {
+    "incorrect": "Incorrect",
+    "correct": "Correct",
+    "not_sure": "Not sure"
+}
+
+CONCEPT_NAMES = {
+    "BayesDifficulty": "Bayesian reasoning",
+    "ClusteringDifficulty": "Clustering",
+    "UtilityDifficulty": "Expected utility"
+}
+
 CHECK_IN_QUESTIONS = [
     {
         "key": "bayes_answer",
@@ -239,20 +251,107 @@ def render_recommendation(exam, dirty):
     if result is None:
         return
     action = result["action"]
+    st.markdown("#### Selected action")
     st.subheader(action)
     if action == "Rest":
         st.write("0 minutes. No study session recommended today.")
     else:
         st.write(f"{ACTION_MINUTES[action]} minutes of {action.lower()} today.")
+    render_observed_evidence(evidence, days)
+    render_inference_results(result)
+    render_decision_results(result)
+    render_explanation(result)
+
+    st.markdown("#### Calendar plan")
+    if action == "Rest":
+        st.info("No study event is recommended for today.")
+    else:
+        st.info(
+            f"Preview: {ACTION_MINUTES[action]} minutes of {action.lower()}. "
+            "No Google Calendar event has been created yet."
+        )
+
+
+def get_most_likely(factor, variable):
+    states = factor.state_names[variable]
+    state = max(states, key=lambda value: factor.get_value(**{variable: value}))
+    return state, factor.get_value(**{variable: state})
+
+
+def render_observed_evidence(evidence, days):
+    st.markdown("#### 1. Observed evidence")
+    st.caption("These observations are entered into the Bayesian network.")
     st.table([
-        {"Action": name, "Minutes": ACTION_MINUTES[name], "Expected utility": f"{value:.4f}"}
+        {"Observation": "Bayesian reasoning question", "Result": ANSWER_LABELS[evidence["BayesAnswer"]]},
+        {"Observation": "Clustering question", "Result": ANSWER_LABELS[evidence["ClusteringAnswer"]]},
+        {"Observation": "Expected-utility question", "Result": ANSWER_LABELS[evidence["UtilityAnswer"]]},
+        {"Observation": "Current stress", "Result": STRESS_LABELS[evidence["CurrentStress"]]},
+        {"Observation": "Days remaining", "Result": f"{days} ({evidence['DaysRemaining']})"}
+    ])
+
+
+def render_inference_results(result):
+    st.markdown("#### 2. Bayesian inference")
+    st.write("Estimated concept difficulty")
+    difficulty_rows = []
+    interpretations = []
+    for variable, factor in result["difficulties"].items():
+        state, probability = get_most_likely(factor, variable)
+        difficulty_rows.append({
+            "Concept": CONCEPT_NAMES[variable],
+            "Easy": f"{factor.get_value(**{variable: 'easy'}):.4f}",
+            "Medium": f"{factor.get_value(**{variable: 'medium'}):.4f}",
+            "Hard": f"{factor.get_value(**{variable: 'hard'}):.4f}",
+            "Most likely": f"{state.capitalize()} ({probability:.4f})"
+        })
+        interpretations.append(f"{CONCEPT_NAMES[variable]} is {state}")
+    st.table(difficulty_rows)
+    st.write("Most likely concept states: " + "; ".join(interpretations) + ".")
+
+    belief = result["belief"]
+    readiness = belief.marginalize(["CrammingRisk"], inplace=False)
+    risk = belief.marginalize(["ExamReadiness"], inplace=False)
+    st.write("Decision query: exam readiness and cramming risk")
+    st.table([
+        {
+            "State": state,
+            "Exam readiness": f"{readiness.get_value(ExamReadiness=state):.4f}",
+            "Cramming risk": f"{risk.get_value(CrammingRisk=state):.4f}"
+        }
+        for state in ["low", "medium", "high"]
+    ])
+    readiness_state, readiness_probability = get_most_likely(readiness, "ExamReadiness")
+    risk_state, risk_probability = get_most_likely(risk, "CrammingRisk")
+    st.write(
+        f"The most likely readiness state is {readiness_state} ({readiness_probability:.4f}), "
+        f"and the most likely cramming-risk state is {risk_state} ({risk_probability:.4f})."
+    )
+
+
+def render_decision_results(result):
+    st.markdown("#### 3. Expected-utility comparison")
+    st.code(
+        "EU(action) = sum P(readiness, risk | evidence) * U(action, readiness, risk)",
+        language=None
+    )
+    action = result["action"]
+    st.table([
+        {
+            "Action": name,
+            "Minutes": ACTION_MINUTES[name],
+            "Expected utility": f"{value:.4f}",
+            "Result": "Selected" if name == action else ""
+        }
         for name, value in result["utilities"].items()
     ])
-    render_explanation(result)
+    st.success(
+        f"{action} is selected because it has the highest expected utility "
+        f"({result['utilities'][action]:.4f})."
+    )
 
 
 def render_explanation(result):
-    with st.expander("Why this recommendation?"):
+    with st.expander("Technical calculation details"):
         st.write(
             "The planner uses the check-in answers to estimate concept difficulty, "
             "exam readiness, and cramming risk. It then compares "
@@ -260,34 +359,7 @@ def render_explanation(result):
             "It selects the highest expected utility. Exact ties favour the shorter action."
         )
         st.code("Utility = preparation benefit - stress cost", language=None)
-        st.write("Estimated concept difficulty")
-        concept_names = {
-            "BayesDifficulty": "Bayesian reasoning",
-            "ClusteringDifficulty": "Clustering",
-            "UtilityDifficulty": "Expected utility"
-        }
-        st.table([
-            {
-                "Concept": concept_names[variable],
-                "Easy": f"{factor.get_value(**{variable: 'easy'}):.4f}",
-                "Medium": f"{factor.get_value(**{variable: 'medium'}):.4f}",
-                "Hard": f"{factor.get_value(**{variable: 'hard'}):.4f}"
-            }
-            for variable, factor in result["difficulties"].items()
-        ])
         belief = result["belief"]
-        readiness = belief.marginalize(["CrammingRisk"], inplace=False)
-        risk = belief.marginalize(["ExamReadiness"], inplace=False)
-        st.write("Estimated probabilities")
-        st.table([
-            {
-                "State": state,
-                "Exam readiness": f"{readiness.get_value(ExamReadiness=state):.4f}",
-                "Cramming risk": f"{risk.get_value(CrammingRisk=state):.4f}"
-            }
-            for state in ["low", "medium", "high"]
-        ])
-        st.caption("Each probability column sums to 1 before rounding.")
         st.write("Joint probabilities used in the utility calculation")
         st.table([
             {

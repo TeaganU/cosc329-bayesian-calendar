@@ -172,7 +172,7 @@ class TestApp(unittest.TestCase):
         self.app.radio(key="utility_answer").set_value("not_sure")
         self.save_exam()
         self.app.button(key="recommend").click().run()
-        self.assertEqual(self.app.expander[0].label, "Why this recommendation?")
+        self.assertEqual(self.app.expander[0].label, "Technical calculation details")
         difficulties = self.app.table[1].value
         self.assertEqual(difficulties["Concept"].tolist(), [
             "Bayesian reasoning", "Clustering", "Expected utility"
@@ -180,13 +180,43 @@ class TestApp(unittest.TestCase):
         marginals = self.app.table[2].value
         self.assertAlmostEqual(marginals["Exam readiness"].astype(float).sum(), 1, places=3)
         self.assertAlmostEqual(marginals["Cramming risk"].astype(float).sum(), 1, places=3)
-        joint = self.app.table[3].value
+        joint = self.app.table[4].value
         self.assertEqual(len(joint), 9)
         self.assertAlmostEqual(joint["Probability"].astype(float).sum(), 1, places=3)
         explanation = " ".join(element.value for element in self.app.markdown)
         self.assertIn("handcrafted assumptions", explanation)
         self.assertIn("lightweight evidence", explanation)
         self.assertIn("future cost of postponing study", explanation)
+
+    def test_course_style_result_summary(self):
+        self.app.radio(key="bayes_answer").set_value("incorrect")
+        self.app.radio(key="clustering_answer").set_value("correct")
+        self.app.radio(key="utility_answer").set_value("not_sure")
+        self.save_exam()
+        self.app.button(key="recommend").click().run()
+
+        evidence = self.app.table[0].value
+        self.assertEqual(evidence["Observation"].tolist(), [
+            "Bayesian reasoning question", "Clustering question",
+            "Expected-utility question", "Current stress", "Days remaining"
+        ])
+        self.assertEqual(evidence["Result"].tolist(), [
+            "Incorrect", "Correct", "Not sure", "Some pressure", "4 (moderate)"
+        ])
+
+        utilities = self.app.table[3].value
+        self.assertEqual(utilities["Action"].tolist(), [
+            "Rest", "Light review", "Focused study"
+        ])
+        self.assertEqual(utilities["Result"].tolist(), ["", "Selected", ""])
+        self.assertEqual(utilities["Expected utility"].tolist(), [
+            "1.0572", "2.0333", "1.8195"
+        ])
+        success_messages = [message.value for message in self.app.success]
+        self.assertIn(
+            "Light review is selected because it has the highest expected utility (2.0333).",
+            success_messages
+        )
 
     def test_variable_details_show_evidence_and_inference(self):
         self.save_exam()
