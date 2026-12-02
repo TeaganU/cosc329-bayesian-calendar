@@ -1,0 +1,120 @@
+import unittest
+from datetime import date, datetime, time
+
+from calendar_preview import (
+    assign_event_lanes, build_calendar_events, build_week_calendar_html,
+    get_week_dates
+)
+
+
+class TestCalendarPreview(unittest.TestCase):
+    def setUp(self):
+        self.today = date(2026, 12, 2)
+        self.exam = {
+            "title": "COSC 329 final", "date": date(2026, 12, 4),
+            "time": time(14), "student_evidence": {}
+        }
+        self.proposal = {
+            "status": "unsaved", "exam_title": "COSC 329 final",
+            "date": self.today, "action": "Light review", "duration_minutes": 60
+        }
+
+    def test_week_runs_from_monday_to_sunday(self):
+        self.assertEqual(get_week_dates(self.today), [
+            date(2026, 11, 30), date(2026, 12, 1), date(2026, 12, 2),
+            date(2026, 12, 3), date(2026, 12, 4), date(2026, 12, 5),
+            date(2026, 12, 6)
+        ])
+
+    def test_combine_sample_exam_and_proposal_events(self):
+        events = build_calendar_events(
+            [self.exam], self.proposal, self.today, include_samples=True
+        )
+        self.assertEqual([event["kind"] for event in events].count("sample"), 4)
+        self.assertEqual([event["kind"] for event in events].count("exam"), 1)
+        self.assertEqual([event["kind"] for event in events].count("proposal"), 1)
+
+        calendar = build_week_calendar_html(events, self.today)
+        self.assertIn("COSC 329 class", calendar)
+        self.assertIn("COSC 329 final exam", calendar)
+        self.assertIn("Light review", calendar)
+        self.assertIn("Simulated · 60 min", calendar)
+        self.assertIn("3–4 PM", calendar)
+        self.assertIn("planner-hour-line", calendar)
+        self.assertIn("12 AM", calendar)
+        self.assertIn("11 PM", calendar)
+        self.assertIn("viewport.scrollTop = 372", calendar)
+        self.assertIn('tabindex="0"', calendar)
+
+    def test_proposal_block_uses_action_duration(self):
+        focused = self.proposal | {
+            "action": "Focused study", "duration_minutes": 120
+        }
+        events = build_calendar_events(
+            [], focused, self.today, include_samples=False
+        )
+        proposal = events[0]
+        self.assertEqual(proposal["start"], time(15))
+        self.assertEqual(proposal["end"], time(17))
+        calendar = build_week_calendar_html(events, self.today)
+        self.assertIn("3–5 PM", calendar)
+        self.assertNotIn("Simulated 3–5 PM", calendar)
+        self.assertIn('data-draggable="true"', calendar)
+        self.assertIn("pointerdown", calendar)
+        self.assertIn("sessionStorage", calendar)
+
+    def test_overlapping_events_use_separate_lanes(self):
+        events = [
+            {"start_minutes": 840, "end_minutes": 930},
+            {"start_minutes": 900, "end_minutes": 1020},
+            {"start_minutes": 930, "end_minutes": 960},
+        ]
+        assign_event_lanes(events)
+        self.assertEqual(
+            [(event["lane"], event["lane_count"]) for event in events],
+            [(0, 2), (1, 2), (0, 2)],
+        )
+
+        overlapping_exam = self.exam | {
+            "date": self.today,
+            "time": time(15),
+        }
+        calendar_events = build_calendar_events(
+            [overlapping_exam], self.proposal, self.today, include_samples=False
+        )
+        calendar = build_week_calendar_html(calendar_events, self.today)
+        self.assertEqual(
+            calendar.count("width:calc(7.142857% - 6px)"),
+            2,
+        )
+
+    def test_current_time_marker_uses_today_and_current_time(self):
+        current = datetime(2026, 12, 2, 14, 30)
+        calendar = build_week_calendar_html([], self.today, current)
+        self.assertIn('class="planner-now-line"', calendar)
+        self.assertIn("Current time: 2:30 PM", calendar)
+        self.assertIn("top:696.00px", calendar)
+        self.assertIn("left:28.571429%", calendar)
+
+        next_week = build_week_calendar_html(
+            [], self.today, datetime(2026, 12, 9, 14, 30)
+        )
+        self.assertNotIn('class="planner-now-line"', next_week)
+
+    def test_rest_preview_keeps_existing_events_without_a_proposal(self):
+        events = build_calendar_events(
+            [self.exam], None, self.today, include_samples=True
+        )
+        self.assertTrue(any(event["kind"] == "sample" for event in events))
+        self.assertTrue(any(event["kind"] == "exam" for event in events))
+        self.assertFalse(any(event["kind"] == "proposal" for event in events))
+
+    def test_sample_events_can_be_hidden(self):
+        events = build_calendar_events(
+            [self.exam], self.proposal, self.today, include_samples=False
+        )
+        self.assertEqual([event["kind"] for event in events], ["exam", "proposal"])
+
+
+if __name__ == "__main__":
+    unittest.main()

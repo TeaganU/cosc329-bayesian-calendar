@@ -2,6 +2,8 @@ from datetime import date, time, timedelta
 
 import streamlit as st
 
+from calendar_plan import create_calendar_proposal
+from calendar_preview import build_calendar_events, build_week_calendar_html
 from decision import ACTION_MINUTES, get_meu_action
 from exams import STRESS_STATES, create_exam, get_exam_evidence
 from model import build_model, infer_difficulties, infer_student
@@ -130,6 +132,8 @@ def initialize_session():
         st.session_state.exams = []
     if "selected_exam" not in st.session_state:
         st.session_state.selected_exam = None
+    if "calendar_proposal" not in st.session_state:
+        st.session_state.calendar_proposal = None
     if "pending_selection" in st.session_state:
         st.session_state.selected_exam = st.session_state.pop("pending_selection")
         load_selected_exam()
@@ -151,6 +155,7 @@ def load_selected_exam():
         st.session_state[question["key"]] = evidence.get(question["variable"])
     st.session_state.stress = evidence.get("CurrentStress", "medium")
     st.session_state.recommendation = None
+    st.session_state.calendar_proposal = None
     st.session_state.active_tab = "Exam details"
 
 
@@ -197,6 +202,7 @@ def render_exam_form():
     dirty = exam is None or exam != saved
     if dirty:
         st.session_state.recommendation = None
+        st.session_state.calendar_proposal = None
     save_label = "Save and continue" if selected is None else "Save changes and continue"
     if st.button(save_label, type="primary", key="save_exam"):
         if error_message:
@@ -208,6 +214,7 @@ def render_exam_form():
             else:
                 st.session_state.exams[selected] = exam
             st.session_state.recommendation = None
+            st.session_state.calendar_proposal = None
             st.session_state.save_message = "Exam saved."
             st.session_state.pending_view = "Recommendation"
             st.rerun()
@@ -229,6 +236,7 @@ def render_recommendation(exam, dirty):
         days, evidence = get_exam_evidence(exam, today)
     except ValueError as error:
         st.session_state.recommendation = None
+        st.session_state.calendar_proposal = None
         st.error(str(error))
         return
     st.metric("Days remaining", days)
@@ -236,6 +244,7 @@ def render_recommendation(exam, dirty):
     result = st.session_state.recommendation
     if result is not None and result["date"] != today:
         st.session_state.recommendation = None
+        st.session_state.calendar_proposal = None
     if dirty:
         st.info("Save your changes to use the updated exam details.")
     if st.button("Recommend study action", disabled=dirty, type="primary", key="recommend"):
@@ -247,6 +256,9 @@ def render_recommendation(exam, dirty):
             "date": today, "belief": belief, "difficulties": difficulties,
             "action": action, "utilities": utilities
         }
+        st.session_state.calendar_proposal = create_calendar_proposal(
+            exam, action, today
+        )
     result = st.session_state.recommendation
     if result is None:
         return
@@ -264,12 +276,45 @@ def render_recommendation(exam, dirty):
 
     st.markdown("#### Calendar plan")
     if action == "Rest":
-        st.info("No study event is recommended for today.")
-    else:
         st.info(
-            f"Preview: {ACTION_MINUTES[action]} minutes of {action.lower()}. "
+            "Rest recommendation: no study session is added. Existing calendar "
+            "events remain unchanged."
+        )
+    else:
+        proposal = st.session_state.calendar_proposal
+        st.caption("Status: Unsaved proposal")
+        st.info(
+            f"Preview: {proposal['duration_minutes']} minutes of {action.lower()}. "
             "No Google Calendar event has been created yet."
         )
+    show_samples = st.toggle(
+        "Show sample calendar events", value=True, key="show_sample_calendar",
+        help="Uses demonstration data only. It does not read or change Google Calendar."
+    )
+    if show_samples:
+        st.caption(
+            "Sample events are demonstration data shown only in this website. "
+            "They are not from your Google Calendar."
+        )
+    if st.session_state.calendar_proposal is not None:
+        st.caption(
+            "The unsaved proposal starts at a simulated 3:00 PM so its duration "
+            "is visible."
+        )
+        st.caption(
+            "Drag the study block vertically to preview another time in 15-minute "
+            "steps. It stays on the same day and is stored only in this browser tab."
+        )
+    calendar_events = build_calendar_events(
+        st.session_state.exams, st.session_state.calendar_proposal,
+        today, include_samples=show_samples
+    )
+    st.markdown("**Week preview** · Sample · Exam · Unsaved proposal")
+    st.iframe(
+        build_week_calendar_html(calendar_events, today),
+        height=680,
+        alt="Simulated weekly calendar with hourly event blocks"
+    )
 
 
 def get_most_likely(factor, variable):
@@ -419,7 +464,7 @@ def render_variable_details(exam):
 
 
 def main():
-    st.set_page_config(page_title="Bayesian Study Planner", layout="centered")
+    st.set_page_config(page_title="Bayesian Study Planner", layout="wide")
     initialize_session()
     st.title("Bayesian Study Planner")
     st.write("Choose a study action based on your understanding, exam date, and stress.")

@@ -135,11 +135,37 @@ class TestApp(unittest.TestCase):
                 self.assertEqual(self.app.session_state["recommendation"]["action"], action)
                 self.assertIn(action, [heading.value for heading in self.app.subheader])
 
+    def test_recommendation_creates_only_an_unsaved_calendar_proposal(self):
+        self.app.radio(key="bayes_answer").set_value("incorrect")
+        self.app.radio(key="clustering_answer").set_value("correct")
+        self.app.radio(key="utility_answer").set_value("not_sure")
+        self.save_exam()
+        self.app.button(key="recommend").click().run()
+
+        proposal = self.app.session_state["calendar_proposal"]
+        self.assertEqual(proposal, {
+            "status": "unsaved",
+            "exam_title": "COSC 329",
+            "date": date.today(),
+            "action": "Light review",
+            "duration_minutes": 60
+        })
+        self.assertNotIn("event_id", proposal)
+        self.app.run()
+        self.assertEqual(self.app.session_state["calendar_proposal"], proposal)
+
+    def test_rest_creates_no_calendar_proposal(self):
+        self.save_exam()
+        self.app.button(key="recommend").click().run()
+        self.assertEqual(self.app.session_state["recommendation"]["action"], "Rest")
+        self.assertIsNone(self.app.session_state["calendar_proposal"])
+
     def test_edit_requires_saving_before_recalculation(self):
         self.save_exam()
         self.app.button(key="recommend").click().run()
         self.app.radio(key="stress").set_value("high").run()
         self.assertIsNone(self.app.session_state["recommendation"])
+        self.assertIsNone(self.app.session_state["calendar_proposal"])
         self.assertTrue(self.app.button(key="recommend").disabled)
         self.app.button(key="save_exam").click().run()
         self.assertFalse(self.app.button(key="recommend").disabled)
