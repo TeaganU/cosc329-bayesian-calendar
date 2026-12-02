@@ -59,6 +59,10 @@ def build_calendar_events(exams, proposal, reference_date, include_samples=True)
             "end": end.time(),
             "title": proposal["action"],
             "meta": f"Simulated · {proposal['duration_minutes']} min",
+            "drag_key": (
+                f"{proposal['date']}|{proposal['exam_title']}|"
+                f"{proposal['action']}|{proposal['duration_minutes']}"
+            ),
             "kind": "proposal"
         })
     return events
@@ -125,8 +129,9 @@ def assign_event_lanes(events):
         assign_group(group)
 
 
-def build_week_calendar_html(events, reference_date):
+def build_week_calendar_html(events, reference_date, current_datetime=None):
     # Render an hourly weekly calendar without writing any external events
+    current_datetime = current_datetime or datetime.now()
     days = get_week_dates(reference_date)
     header_days = "".join(
         (
@@ -190,15 +195,45 @@ def build_week_calendar_html(events, reference_date):
         tooltip = f'{format_event_time(event)} — {event["title"]}'
         if meta:
             tooltip += f' — {meta}'
+        drag_attributes = ""
+        if event["kind"] == "proposal":
+            drag_attributes = (
+                ' data-draggable="true" tabindex="0" role="button"'
+                f' data-storage-key="{escape(event["drag_key"])}"'
+                f' data-duration-minutes="{item["end_minutes"] - item["start_minutes"]}"'
+                f' data-day-left="{item["day_index"] * day_width:.6f}"'
+                f' data-day-width="{day_width:.6f}"'
+                f' aria-label="{escape(tooltip)}. Drag vertically or use arrow keys '
+                'to change the preview time."'
+            )
         event_blocks.append(
             f'<div class="planner-event {escape(event["kind"])}" '
             f'title="{escape(tooltip)}" '
+            f'data-day-index="{item["day_index"]}" '
+            f'data-start-minutes="{item["start_minutes"]}" '
+            f'data-end-minutes="{item["end_minutes"]}"{drag_attributes} '
             f'style="top:{item["top"]:.2f}px;height:{item["height"]:.2f}px;'
             f'left:calc({left:.6f}% + 3px);width:calc({width:.6f}% - 6px)">'
             f'<div class="planner-time">{escape(format_event_time(event))}</div>'
             f'<div class="planner-title">{escape(event["title"])}</div>'
             f'{f"<div class=\"planner-meta\">{escape(meta)}</div>" if meta else ""}'
             '</div>'
+        )
+    current_time_marker = ""
+    if current_datetime.date() in days:
+        current_minutes = current_datetime.hour * 60 + current_datetime.minute
+        marker_top = (
+            (current_minutes - START_HOUR * 60) / total_minutes * calendar_height
+        )
+        marker_day = days.index(current_datetime.date())
+        marker_left = marker_day * 100 / 7
+        marker_width = 100 / 7
+        marker_label = current_datetime.strftime("%I:%M %p").lstrip("0")
+        current_time_marker = (
+            f'<div class="planner-now-line" title="Current time: {marker_label}" '
+            f'style="top:{marker_top:.2f}px;left:{marker_left:.6f}%;'
+            f'width:{marker_width:.6f}%">'
+            f'<span>{marker_label}</span></div>'
         )
     initial_scroll = max(
         0,
@@ -281,6 +316,42 @@ def build_week_calendar_html(events, reference_date):
         .planner-event.proposal {{
             border: 2px dashed #0F766E;
             background: #ECFDF5;
+            cursor: grab;
+            touch-action: none;
+            user-select: none;
+        }}
+        .planner-event.proposal.dragging {{ cursor: grabbing; opacity: 0.88; }}
+        .planner-event.proposal:focus-visible {{
+            outline: 3px solid rgba(15, 118, 110, 0.35);
+            outline-offset: 2px;
+        }}
+        .planner-now-line {{
+            position: absolute;
+            z-index: 4;
+            border-top: 2px solid #DC2626;
+            pointer-events: none;
+        }}
+        .planner-now-line::before {{
+            position: absolute;
+            top: -5px;
+            left: -4px;
+            width: 8px;
+            height: 8px;
+            border-radius: 50%;
+            background: #DC2626;
+            content: "";
+        }}
+        .planner-now-line span {{
+            position: absolute;
+            top: -18px;
+            left: 5px;
+            padding: 1px 3px;
+            border-radius: 3px;
+            background: #FFFFFF;
+            color: #B91C1C;
+            font-size: 0.75rem;
+            font-weight: 700;
+            white-space: nowrap;
         }}
         .planner-time {{ font-size: 0.75rem; font-weight: 700; line-height: 1.15; }}
         .planner-time, .planner-title, .planner-meta {{
@@ -302,6 +373,7 @@ def build_week_calendar_html(events, reference_date):
                 <div class="planner-days-area">
                     {hour_lines}
                     <div class="planner-day-columns">{day_columns}</div>
+                    {current_time_marker}
                     {''.join(event_blocks)}
                 </div>
             </div>
@@ -312,5 +384,119 @@ def build_week_calendar_html(events, reference_date):
             const viewport = document.getElementById("planner-calendar-viewport");
             viewport.scrollTop = {initial_scroll};
         }});
+
+        const proposal = document.querySelector(
+            '.planner-event.proposal[data-draggable="true"]'
+        );
+        if (proposal) {{
+            const snapMinutes = 15;
+            const dayStart = {START_HOUR * 60};
+            const dayEnd = {END_HOUR * 60};
+            const pixelsPerMinute = {HOUR_HEIGHT} / 60;
+            const duration = Number(proposal.dataset.durationMinutes);
+            const storageKey = `planner-proposal-${{proposal.dataset.storageKey}}`;
+            let dragOriginY = null;
+            let dragOriginStart = null;
+
+            function clampStart(minutes) {{
+                return Math.max(dayStart, Math.min(minutes, dayEnd - duration));
+            }}
+
+            function isAvailable(start) {{
+                const end = start + duration;
+                return Array.from(document.querySelectorAll('.planner-event'))
+                    .filter(event => event !== proposal)
+                    .filter(event => event.dataset.dayIndex === proposal.dataset.dayIndex)
+                    .every(event => (
+                        end <= Number(event.dataset.startMinutes)
+                        || start >= Number(event.dataset.endMinutes)
+                    ));
+            }}
+
+            function nearestAvailable(minutes) {{
+                const start = clampStart(
+                    Math.round(minutes / snapMinutes) * snapMinutes
+                );
+                for (let offset = 0; offset <= dayEnd - dayStart; offset += snapMinutes) {{
+                    for (const candidate of [start - offset, start + offset]) {{
+                        const bounded = clampStart(candidate);
+                        if (bounded === candidate && isAvailable(candidate)) {{
+                            return candidate;
+                        }}
+                    }}
+                }}
+                return start;
+            }}
+
+            function formatTime(totalMinutes) {{
+                const hour = Math.floor(totalMinutes / 60) % 24;
+                const minute = totalMinutes % 60;
+                const suffix = hour >= 12 ? 'PM' : 'AM';
+                const displayHour = hour % 12 || 12;
+                return `${{displayHour}}${{minute ? `:${{String(minute).padStart(2, '0')}}` : ''}} ${{suffix}}`;
+            }}
+
+            function formatRange(start, end) {{
+                const startText = formatTime(start);
+                const endText = formatTime(end);
+                if (startText.slice(-2) === endText.slice(-2)) {{
+                    return `${{startText.slice(0, -3)}}–${{endText}}`;
+                }}
+                return `${{startText}}–${{endText}}`;
+            }}
+
+            function applyStart(minutes, persist = true) {{
+                const start = nearestAvailable(minutes);
+                const end = start + duration;
+                const timeText = formatRange(start, end);
+                proposal.dataset.startMinutes = String(start);
+                proposal.dataset.endMinutes = String(end);
+                proposal.style.top = `${{(start - dayStart) * pixelsPerMinute}}px`;
+                proposal.style.left = `calc(${{proposal.dataset.dayLeft}}% + 3px)`;
+                proposal.style.width = `calc(${{proposal.dataset.dayWidth}}% - 6px)`;
+                proposal.querySelector('.planner-time').textContent = timeText;
+                proposal.title = `${{timeText}} — ${{proposal.querySelector('.planner-title').textContent}}`;
+                proposal.setAttribute(
+                    'aria-label',
+                    `${{proposal.title}}. Drag vertically or use arrow keys to change the preview time.`
+                );
+                if (persist) {{
+                    sessionStorage.setItem(storageKey, String(start));
+                }}
+            }}
+
+            const storedStart = sessionStorage.getItem(storageKey);
+            if (storedStart !== null && Number.isFinite(Number(storedStart))) {{
+                applyStart(Number(storedStart), false);
+            }}
+
+            proposal.addEventListener('pointerdown', event => {{
+                if (event.button !== 0) return;
+                dragOriginY = event.clientY;
+                dragOriginStart = Number(proposal.dataset.startMinutes);
+                proposal.setPointerCapture(event.pointerId);
+                proposal.classList.add('dragging');
+            }});
+            proposal.addEventListener('pointermove', event => {{
+                if (dragOriginY === null) return;
+                const minuteChange = (event.clientY - dragOriginY) / pixelsPerMinute;
+                applyStart(dragOriginStart + minuteChange, false);
+            }});
+            function finishDrag() {{
+                if (dragOriginY === null) return;
+                applyStart(Number(proposal.dataset.startMinutes));
+                dragOriginY = null;
+                dragOriginStart = null;
+                proposal.classList.remove('dragging');
+            }}
+            proposal.addEventListener('pointerup', finishDrag);
+            proposal.addEventListener('pointercancel', finishDrag);
+            proposal.addEventListener('keydown', event => {{
+                if (!['ArrowUp', 'ArrowDown'].includes(event.key)) return;
+                event.preventDefault();
+                const change = event.key === 'ArrowUp' ? -snapMinutes : snapMinutes;
+                applyStart(Number(proposal.dataset.startMinutes) + change);
+            }});
+        }}
     </script>
     """

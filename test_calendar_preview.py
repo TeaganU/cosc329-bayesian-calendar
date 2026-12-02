@@ -1,5 +1,5 @@
 import unittest
-from datetime import date, time
+from datetime import date, datetime, time
 
 from calendar_preview import (
     assign_event_lanes, build_calendar_events, build_week_calendar_html,
@@ -59,6 +59,9 @@ class TestCalendarPreview(unittest.TestCase):
         calendar = build_week_calendar_html(events, self.today)
         self.assertIn("3–5 PM", calendar)
         self.assertNotIn("Simulated 3–5 PM", calendar)
+        self.assertIn('data-draggable="true"', calendar)
+        self.assertIn("pointerdown", calendar)
+        self.assertIn("sessionStorage", calendar)
 
     def test_overlapping_events_use_separate_lanes(self):
         events = [
@@ -84,6 +87,19 @@ class TestCalendarPreview(unittest.TestCase):
             calendar.count("width:calc(7.142857% - 6px)"),
             2,
         )
+
+    def test_current_time_marker_uses_today_and_current_time(self):
+        current = datetime(2026, 12, 2, 14, 30)
+        calendar = build_week_calendar_html([], self.today, current)
+        self.assertIn('class="planner-now-line"', calendar)
+        self.assertIn("Current time: 2:30 PM", calendar)
+        self.assertIn("top:696.00px", calendar)
+        self.assertIn("left:28.571429%", calendar)
+
+        next_week = build_week_calendar_html(
+            [], self.today, datetime(2026, 12, 9, 14, 30)
+        )
+        self.assertNotIn('class="planner-now-line"', next_week)
 
     def test_rest_preview_keeps_existing_events_without_a_proposal(self):
         events = build_calendar_events(

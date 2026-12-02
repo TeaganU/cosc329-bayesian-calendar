@@ -298,8 +298,12 @@ def render_recommendation(exam, dirty):
         )
     if st.session_state.calendar_proposal is not None:
         st.caption(
-            "The unsaved proposal uses a simulated 3:00 PM start so its duration "
-            "is visible. A real start time has not been selected."
+            "The unsaved proposal starts at a simulated 3:00 PM so its duration "
+            "is visible."
+        )
+        st.caption(
+            "Drag the study block vertically to preview another time in 15-minute "
+            "steps. It stays on the same day and is stored only in this browser tab."
         )
     calendar_events = build_calendar_events(
         st.session_state.exams, st.session_state.calendar_proposal,
