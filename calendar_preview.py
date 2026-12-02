@@ -1,5 +1,11 @@
-from datetime import time, timedelta
+from datetime import datetime, time, timedelta
 from html import escape
+
+
+START_HOUR = 8
+END_HOUR = 20
+HOUR_HEIGHT = 52
+SIMULATED_STUDY_START = time(15)
 
 
 def get_week_dates(reference_date):
@@ -14,19 +20,19 @@ def get_sample_events(reference_date):
     return [
         {
             "date": monday, "start": time(10), "end": time(11),
-            "title": "Sample: Algorithms lecture", "kind": "sample"
+            "title": "Algorithms class", "kind": "sample"
         },
         {
             "date": monday + timedelta(days=1), "start": time(14), "end": time(15, 30),
-            "title": "Sample: COSC 329 lecture", "kind": "sample"
+            "title": "COSC 329 class", "kind": "sample"
         },
         {
             "date": monday + timedelta(days=2), "start": time(12), "end": time(13),
-            "title": "Sample: Lunch with a friend", "kind": "sample"
+            "title": "Lunch", "kind": "sample"
         },
         {
             "date": monday + timedelta(days=4), "start": time(16), "end": time(18),
-            "title": "Sample: Work shift", "kind": "sample"
+            "title": "Work shift", "kind": "sample"
         }
     ]
 
@@ -43,10 +49,12 @@ def build_calendar_events(exams, proposal, reference_date, include_samples=True)
             "kind": "exam"
         })
     if proposal is not None:
+        start = datetime.combine(proposal["date"], SIMULATED_STUDY_START)
+        end = start + timedelta(minutes=proposal["duration_minutes"])
         events.append({
             "date": proposal["date"],
-            "start": None,
-            "end": None,
+            "start": start.time(),
+            "end": end.time(),
             "title": f"{proposal['action']} ({proposal['duration_minutes']} min)",
             "kind": "proposal"
         })
@@ -54,82 +62,163 @@ def build_calendar_events(exams, proposal, reference_date, include_samples=True)
 
 
 def format_event_time(event):
-    if event["kind"] == "proposal":
-        return "Time not chosen"
-    start = event["start"].strftime("%I:%M %p").lstrip("0")
+    start = event["start"]
     if event["end"] is None:
-        return start
-    end = event["end"].strftime("%I:%M %p").lstrip("0")
-    return f"{start}–{end}"
+        return start.strftime("%I:%M %p" if start.minute else "%I %p").lstrip("0")
+    end = event["end"]
+    start_text = start.strftime("%I:%M" if start.minute else "%I").lstrip("0")
+    end_text = end.strftime("%I:%M %p" if end.minute else "%I %p").lstrip("0")
+    if start.strftime("%p") != end.strftime("%p"):
+        start_text += f" {start:%p}"
+    prefix = "Simulated " if event["kind"] == "proposal" else ""
+    return f"{prefix}{start_text}–{end_text}"
+
+
+def get_event_minutes(event):
+    start = event["start"].hour * 60 + event["start"].minute
+    if event["end"] is None:
+        return start, start + 60
+    end = event["end"].hour * 60 + event["end"].minute
+    return start, end
 
 
 def build_week_calendar_html(events, reference_date):
-    # Render a responsive weekly calendar without writing any external events
+    # Render an hourly weekly calendar without writing any external events
     days = get_week_dates(reference_date)
-    cards = []
-    for day in days:
-        day_events = [event for event in events if event["date"] == day]
-        event_html = "".join(
-            (
-                f'<div class="planner-event {escape(event["kind"])}">'
-                f'<div class="planner-time">{escape(format_event_time(event))}</div>'
-                f'<div class="planner-title">{escape(event["title"])}</div>'
-                f'<div class="planner-kind">{escape(event["kind"].capitalize())}</div>'
-                "</div>"
-            )
-            for event in day_events
+    header_days = "".join(
+        (
+            f'<div class="planner-day-heading{" today" if day == reference_date else ""}">'
+            f'<strong>{day:%a}</strong><span>{day:%b %d}</span></div>'
         )
-        if not event_html:
-            event_html = '<div class="planner-empty">No events</div>'
-        today_class = " today" if day == reference_date else ""
-        cards.append(
-            f'<section class="planner-day{today_class}">'
-            f'<div class="planner-day-name">{day:%A}</div>'
-            f'<div class="planner-date">{day:%b %d}</div>'
-            f'{event_html}</section>'
+        for day in days
+    )
+    total_minutes = (END_HOUR - START_HOUR) * 60
+    calendar_height = (END_HOUR - START_HOUR) * HOUR_HEIGHT
+    hour_labels = "".join(
+        (
+            f'<div class="planner-hour-label" style="top:{offset * HOUR_HEIGHT}px">'
+            f'{time(START_HOUR + offset).strftime("%I %p").lstrip("0")}</div>'
+        )
+        for offset in range(END_HOUR - START_HOUR + 1)
+    )
+    hour_lines = "".join(
+        f'<div class="planner-hour-line" style="top:{offset * HOUR_HEIGHT}px"></div>'
+        for offset in range(END_HOUR - START_HOUR + 1)
+    )
+    day_columns = "".join(
+        f'<div class="planner-day-column{" today" if day == reference_date else ""}"></div>'
+        for day in days
+    )
+    event_blocks = []
+    for event in events:
+        if event["date"] not in days:
+            continue
+        start_minutes, end_minutes = get_event_minutes(event)
+        preview_start = START_HOUR * 60
+        preview_end = END_HOUR * 60
+        if end_minutes <= preview_start or start_minutes >= preview_end:
+            continue
+        visible_start = max(start_minutes, preview_start)
+        visible_end = min(end_minutes, preview_end)
+        top = (visible_start - preview_start) / total_minutes * calendar_height
+        height = max((visible_end - visible_start) / total_minutes * calendar_height, 32)
+        day_index = days.index(event["date"])
+        left = day_index * 100 / 7
+        width = 100 / 7
+        event_blocks.append(
+            f'<div class="planner-event {escape(event["kind"])}" '
+            f'style="top:{top:.2f}px;height:{height:.2f}px;'
+            f'left:calc({left:.6f}% + 3px);width:calc({width:.6f}% - 6px)">'
+            f'<div class="planner-time">{escape(format_event_time(event))}</div>'
+            f'<div class="planner-title">{escape(event["title"])}</div>'
+            '</div>'
         )
     return f"""
     <style>
+        .planner-calendar-scroll {{ overflow-x: auto; padding-bottom: 10px; }}
         .planner-calendar {{
-            display: grid;
-            grid-template-columns: repeat(7, minmax(0, 1fr));
-            gap: 8px;
-            padding: 4px 0 12px;
-            font-family: sans-serif;
-        }}
-        .planner-day {{
-            min-height: 190px;
-            padding: 10px;
+            min-width: 720px;
             border: 1px solid #CBD5E1;
             border-radius: 10px;
             background: #FFFFFF;
+            font-family: sans-serif;
+            overflow: hidden;
         }}
-        .planner-day.today {{ border: 2px solid #0F766E; }}
-        .planner-day-name {{ font-weight: 700; color: #172B3A; }}
-        .planner-date {{ margin-bottom: 10px; color: #64748B; font-size: 0.9rem; }}
+        .planner-calendar-header {{
+            display: grid;
+            grid-template-columns: 58px repeat(7, minmax(0, 1fr));
+            border-bottom: 1px solid #CBD5E1;
+            background: #F8FAFC;
+        }}
+        .planner-time-heading {{ border-right: 1px solid #CBD5E1; }}
+        .planner-day-heading {{
+            padding: 10px 4px;
+            border-right: 1px solid #E2E8F0;
+            text-align: center;
+            color: #172B3A;
+        }}
+        .planner-day-heading span {{ display: block; color: #64748B; font-size: 0.85rem; }}
+        .planner-day-heading.today {{ background: #ECFDF5; color: #0F766E; }}
+        .planner-calendar-body {{
+            display: grid;
+            grid-template-columns: 58px 1fr;
+        }}
+        .planner-time-axis {{ position: relative; height: {calendar_height}px; border-right: 1px solid #CBD5E1; }}
+        .planner-hour-label {{
+            position: absolute;
+            right: 7px;
+            transform: translateY(-50%);
+            color: #64748B;
+            font-size: 0.76rem;
+            white-space: nowrap;
+        }}
+        .planner-days-area {{ position: relative; height: {calendar_height}px; }}
+        .planner-hour-line {{
+            position: absolute;
+            left: 0;
+            right: 0;
+            border-top: 1px solid #E2E8F0;
+        }}
+        .planner-day-columns {{
+            position: absolute;
+            inset: 0;
+            display: grid;
+            grid-template-columns: repeat(7, minmax(0, 1fr));
+        }}
+        .planner-day-column {{ border-right: 1px solid #E2E8F0; }}
+        .planner-day-column.today {{ background: rgba(236, 253, 245, 0.45); }}
         .planner-event {{
-            margin-bottom: 8px;
-            padding: 8px;
-            border-radius: 7px;
+            position: absolute;
+            z-index: 2;
+            box-sizing: border-box;
+            padding: 5px 6px;
+            border-radius: 6px;
             border-left: 4px solid #64748B;
             background: #F1F5F9;
             color: #172B3A;
+            overflow: hidden;
         }}
         .planner-event.exam {{ border-left-color: #DC2626; background: #FEF2F2; }}
         .planner-event.proposal {{
             border: 2px dashed #0F766E;
             background: #ECFDF5;
         }}
-        .planner-time {{ font-size: 0.78rem; font-weight: 700; }}
-        .planner-title {{ margin: 3px 0; font-size: 0.88rem; line-height: 1.2; }}
-        .planner-kind {{ font-size: 0.72rem; color: #64748B; text-transform: uppercase; }}
-        .planner-empty {{ color: #94A3B8; font-size: 0.8rem; }}
-        @media (max-width: 1000px) {{
-            .planner-calendar {{ grid-template-columns: repeat(4, minmax(0, 1fr)); }}
-        }}
-        @media (max-width: 600px) {{
-            .planner-calendar {{ grid-template-columns: repeat(2, minmax(0, 1fr)); }}
-        }}
+        .planner-time {{ font-size: 0.75rem; font-weight: 700; line-height: 1.15; }}
+        .planner-title {{ margin-top: 3px; font-size: 0.82rem; line-height: 1.15; }}
     </style>
-    <div class="planner-calendar">{''.join(cards)}</div>
+    <div class="planner-calendar-scroll">
+        <div class="planner-calendar">
+            <div class="planner-calendar-header">
+                <div class="planner-time-heading"></div>{header_days}
+            </div>
+            <div class="planner-calendar-body">
+                <div class="planner-time-axis">{hour_labels}</div>
+                <div class="planner-days-area">
+                    {hour_lines}
+                    <div class="planner-day-columns">{day_columns}</div>
+                    {''.join(event_blocks)}
+                </div>
+            </div>
+        </div>
+    </div>
     """

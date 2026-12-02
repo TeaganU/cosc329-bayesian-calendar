@@ -296,6 +296,11 @@ def render_recommendation(exam, dirty):
             "Sample events are demonstration data shown only in this website. "
             "They are not from your Google Calendar."
         )
+    if st.session_state.calendar_proposal is not None:
+        st.caption(
+            "The unsaved proposal uses a simulated 3:00 PM start so its duration "
+            "is visible. A real start time has not been selected."
+        )
     calendar_events = build_calendar_events(
         st.session_state.exams, st.session_state.calendar_proposal,
         today, include_samples=show_samples
@@ -451,7 +456,7 @@ def render_variable_details(exam):
 
 
 def main():
-    st.set_page_config(page_title="Bayesian Study Planner", layout="centered")
+    st.set_page_config(page_title="Bayesian Study Planner", layout="wide")
     initialize_session()
     st.title("Bayesian Study Planner")
     st.write("Choose a study action based on your understanding, exam date, and stress.")

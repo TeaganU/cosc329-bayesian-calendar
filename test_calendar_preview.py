@@ -34,10 +34,26 @@ class TestCalendarPreview(unittest.TestCase):
         self.assertEqual([event["kind"] for event in events].count("proposal"), 1)
 
         calendar = build_week_calendar_html(events, self.today)
-        self.assertIn("Sample: COSC 329 lecture", calendar)
+        self.assertIn("COSC 329 class", calendar)
         self.assertIn("COSC 329 final exam", calendar)
         self.assertIn("Light review (60 min)", calendar)
-        self.assertIn("Time not chosen", calendar)
+        self.assertIn("Simulated 3–4 PM", calendar)
+        self.assertIn("planner-hour-line", calendar)
+
+    def test_proposal_block_uses_action_duration(self):
+        focused = self.proposal | {
+            "action": "Focused study", "duration_minutes": 120
+        }
+        events = build_calendar_events(
+            [], focused, self.today, include_samples=False
+        )
+        proposal = events[0]
+        self.assertEqual(proposal["start"], time(15))
+        self.assertEqual(proposal["end"], time(17))
+        self.assertIn(
+            "Simulated 3–5 PM",
+            build_week_calendar_html(events, self.today)
+        )
 
     def test_rest_preview_keeps_existing_events_without_a_proposal(self):
         events = build_calendar_events(
