@@ -72,6 +72,36 @@ CHECK_IN_QUESTIONS = [
     }
 ]
 
+DEMO_SCENARIOS = {
+    "advanced": {
+        "name": "Advanced student",
+        "description": "Correct on all three learning checks.",
+        "answers": {
+            "BayesAnswer": "correct",
+            "ClusteringAnswer": "correct",
+            "UtilityAnswer": "correct"
+        }
+    },
+    "mixed": {
+        "name": "Mixed understanding",
+        "description": "A mix of correct, incorrect, and unsure answers.",
+        "answers": {
+            "BayesAnswer": "incorrect",
+            "ClusteringAnswer": "correct",
+            "UtilityAnswer": "not_sure"
+        }
+    },
+    "struggling": {
+        "name": "Struggling student",
+        "description": "Mostly unsure or incorrect answers.",
+        "answers": {
+            "BayesAnswer": "not_sure",
+            "ClusteringAnswer": "incorrect",
+            "UtilityAnswer": "not_sure"
+        }
+    }
+}
+
 VARIABLE_DETAILS = {
     "BayesDifficulty": {
         "type": "Hidden", "states": ["easy", "medium", "hard"],
@@ -162,6 +192,58 @@ def load_selected_exam():
 def start_new_exam():
     st.session_state.selected_exam = None
     load_selected_exam()
+
+
+def load_demo_scenario(scenario_key):
+    # Save a reusable demo exam that follows the normal recommendation flow
+    scenario = DEMO_SCENARIOS[scenario_key]
+    evidence = scenario["answers"] | {"CurrentStress": "medium"}
+    demo_title = f"{scenario['name']} demo"
+    demo_exam = create_exam(
+        demo_title,
+        date.today() + timedelta(days=4),
+        time(9),
+        evidence
+    )
+    selected = next(
+        (
+            index for index, exam in enumerate(st.session_state.exams)
+            if exam["title"] == demo_title
+        ),
+        None,
+    )
+    if selected is None:
+        st.session_state.exams.append(demo_exam)
+        selected = len(st.session_state.exams) - 1
+    else:
+        st.session_state.exams[selected] = demo_exam
+    st.session_state.recommendation = None
+    st.session_state.calendar_proposal = None
+    st.session_state.pending_selection = selected
+    st.session_state.pending_view = "Recommendation"
+    st.session_state.demo_message = (
+        f"{scenario['name']} loaded. Request a recommendation to run the model."
+    )
+
+
+def render_demo_scenarios():
+    st.markdown("### Demo student scenarios")
+    st.caption(
+        "Each scenario uses an exam four days away and the same stress level. "
+        "Only the learning-check answers change."
+    )
+    columns = st.columns(3)
+    for column, (key, scenario) in zip(columns, DEMO_SCENARIOS.items()):
+        with column:
+            with st.container(border=True):
+                st.markdown(f"**{scenario['name']}**")
+                st.caption(scenario["description"])
+                st.button(
+                    f"Load {key}", key=f"demo_{key}",
+                    on_click=load_demo_scenario, args=(key,), width="stretch"
+                )
+    if "demo_message" in st.session_state:
+        st.success(st.session_state.pop("demo_message"))
 
 
 def render_exam_form():
@@ -468,6 +550,7 @@ def main():
     initialize_session()
     st.title("Bayesian Study Planner")
     st.write("Choose a study action based on your understanding, exam date, and stress.")
+    render_demo_scenarios()
     saved_exams, add_exam = st.columns([3, 1], vertical_alignment="bottom")
     with saved_exams:
         if st.session_state.exams:

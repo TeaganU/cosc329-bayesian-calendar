@@ -135,6 +135,43 @@ class TestApp(unittest.TestCase):
                 self.assertEqual(self.app.session_state["recommendation"]["action"], action)
                 self.assertIn(action, [heading.value for heading in self.app.subheader])
 
+    def test_demo_scenarios_use_same_context_and_different_actions(self):
+        cases = {
+            "advanced": (
+                ("correct", "correct", "correct"), "Rest"
+            ),
+            "mixed": (
+                ("incorrect", "correct", "not_sure"), "Light review"
+            ),
+            "struggling": (
+                ("not_sure", "incorrect", "not_sure"), "Focused study"
+            ),
+        }
+        for scenario, (answers, action) in cases.items():
+            with self.subTest(scenario=scenario):
+                app = AppTest.from_file(
+                    str(Path(__file__).with_name("app.py")), default_timeout=15
+                ).run()
+                app.button(key=f"demo_{scenario}").click().run()
+
+                exam = app.session_state["exams"][0]
+                evidence = exam["student_evidence"]
+                self.assertEqual(exam["date"], date.today() + timedelta(days=4))
+                self.assertEqual(exam["time"], time(9))
+                self.assertEqual(evidence["CurrentStress"], "medium")
+                self.assertEqual(
+                    (
+                        evidence["BayesAnswer"], evidence["ClusteringAnswer"],
+                        evidence["UtilityAnswer"]
+                    ),
+                    answers,
+                )
+                self.assertEqual(app.session_state["active_tab"], "Recommendation")
+
+                app.button(key="recommend").click().run()
+                self.assertFalse(app.exception)
+                self.assertEqual(app.session_state["recommendation"]["action"], action)
+
     def test_recommendation_creates_only_an_unsaved_calendar_proposal(self):
         self.app.radio(key="bayes_answer").set_value("incorrect")
         self.app.radio(key="clustering_answer").set_value("correct")
