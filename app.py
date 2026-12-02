@@ -306,7 +306,11 @@ def render_recommendation(exam, dirty):
         today, include_samples=show_samples
     )
     st.markdown("**Week preview** · Sample · Exam · Unsaved proposal")
-    st.html(build_week_calendar_html(calendar_events, today))
+    st.iframe(
+        build_week_calendar_html(calendar_events, today),
+        height=680,
+        alt="Simulated weekly calendar with hourly event blocks"
+    )
 
 
 def get_most_likely(factor, variable):

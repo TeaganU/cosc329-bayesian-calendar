@@ -36,9 +36,14 @@ class TestCalendarPreview(unittest.TestCase):
         calendar = build_week_calendar_html(events, self.today)
         self.assertIn("COSC 329 class", calendar)
         self.assertIn("COSC 329 final exam", calendar)
-        self.assertIn("Light review (60 min)", calendar)
-        self.assertIn("Simulated 3–4 PM", calendar)
+        self.assertIn("Light review", calendar)
+        self.assertIn("Simulated · 60 min", calendar)
+        self.assertIn("3–4 PM", calendar)
         self.assertIn("planner-hour-line", calendar)
+        self.assertIn("12 AM", calendar)
+        self.assertIn("11 PM", calendar)
+        self.assertIn("viewport.scrollTop = 372", calendar)
+        self.assertIn('tabindex="0"', calendar)
 
     def test_proposal_block_uses_action_duration(self):
         focused = self.proposal | {

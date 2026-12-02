@@ -2,10 +2,12 @@ from datetime import datetime, time, timedelta
 from html import escape
 
 
-START_HOUR = 8
-END_HOUR = 20
-HOUR_HEIGHT = 52
+START_HOUR = 0
+END_HOUR = 24
+HOUR_HEIGHT = 48
 SIMULATED_STUDY_START = time(15)
+HEADER_HEIGHT = 58
+INITIAL_SCROLL_HOUR = 8
 
 
 def get_week_dates(reference_date):
@@ -55,7 +57,8 @@ def build_calendar_events(exams, proposal, reference_date, include_samples=True)
             "date": proposal["date"],
             "start": start.time(),
             "end": end.time(),
-            "title": f"{proposal['action']} ({proposal['duration_minutes']} min)",
+            "title": proposal["action"],
+            "meta": f"Simulated · {proposal['duration_minutes']} min",
             "kind": "proposal"
         })
     return events
@@ -82,6 +85,10 @@ def get_event_minutes(event):
     return start, end
 
 
+def format_hour_label(hour):
+    return time(hour % 24).strftime("%I %p").lstrip("0")
+
+
 def build_week_calendar_html(events, reference_date):
     # Render an hourly weekly calendar without writing any external events
     days = get_week_dates(reference_date)
@@ -97,7 +104,7 @@ def build_week_calendar_html(events, reference_date):
     hour_labels = "".join(
         (
             f'<div class="planner-hour-label" style="top:{offset * HOUR_HEIGHT}px">'
-            f'{time(START_HOUR + offset).strftime("%I %p").lstrip("0")}</div>'
+            f'{format_hour_label(START_HOUR + offset)}</div>'
         )
         for offset in range(END_HOUR - START_HOUR + 1)
     )
@@ -125,28 +132,45 @@ def build_week_calendar_html(events, reference_date):
         day_index = days.index(event["date"])
         left = day_index * 100 / 7
         width = 100 / 7
+        meta = event.get("meta", "")
+        tooltip = f'{format_event_time(event)} — {event["title"]}'
+        if meta:
+            tooltip += f' — {meta}'
         event_blocks.append(
             f'<div class="planner-event {escape(event["kind"])}" '
+            f'title="{escape(tooltip)}" '
             f'style="top:{top:.2f}px;height:{height:.2f}px;'
             f'left:calc({left:.6f}% + 3px);width:calc({width:.6f}% - 6px)">'
             f'<div class="planner-time">{escape(format_event_time(event))}</div>'
             f'<div class="planner-title">{escape(event["title"])}</div>'
+            f'{f"<div class=\"planner-meta\">{escape(meta)}</div>" if meta else ""}'
             '</div>'
         )
+    initial_scroll = max(
+        0,
+        (INITIAL_SCROLL_HOUR - START_HOUR) * HOUR_HEIGHT - 12,
+    )
     return f"""
     <style>
-        .planner-calendar-scroll {{ overflow-x: auto; padding-bottom: 10px; }}
-        .planner-calendar {{
-            min-width: 720px;
+        .planner-calendar-scroll {{
+            height: 650px;
+            overflow: auto;
             border: 1px solid #CBD5E1;
             border-radius: 10px;
             background: #FFFFFF;
+        }}
+        .planner-calendar {{
+            min-width: 720px;
+            background: #FFFFFF;
             font-family: sans-serif;
-            overflow: hidden;
         }}
         .planner-calendar-header {{
+            position: sticky;
+            top: 0;
+            z-index: 5;
             display: grid;
             grid-template-columns: 58px repeat(7, minmax(0, 1fr));
+            height: {HEADER_HEIGHT}px;
             border-bottom: 1px solid #CBD5E1;
             background: #F8FAFC;
         }}
@@ -154,6 +178,7 @@ def build_week_calendar_html(events, reference_date):
         .planner-day-heading {{
             padding: 10px 4px;
             border-right: 1px solid #E2E8F0;
+            box-sizing: border-box;
             text-align: center;
             color: #172B3A;
         }}
@@ -204,9 +229,16 @@ def build_week_calendar_html(events, reference_date):
             background: #ECFDF5;
         }}
         .planner-time {{ font-size: 0.75rem; font-weight: 700; line-height: 1.15; }}
-        .planner-title {{ margin-top: 3px; font-size: 0.82rem; line-height: 1.15; }}
+        .planner-time, .planner-title, .planner-meta {{
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+        }}
+        .planner-title {{ margin-top: 3px; font-size: 0.8rem; line-height: 1.15; }}
+        .planner-meta {{ margin-top: 3px; color: #64748B; font-size: 0.72rem; }}
     </style>
-    <div class="planner-calendar-scroll">
+    <div class="planner-calendar-scroll" id="planner-calendar-viewport"
+         tabindex="0" aria-label="Hourly calendar from midnight to midnight">
         <div class="planner-calendar">
             <div class="planner-calendar-header">
                 <div class="planner-time-heading"></div>{header_days}
@@ -221,4 +253,10 @@ def build_week_calendar_html(events, reference_date):
             </div>
         </div>
     </div>
+    <script>
+        requestAnimationFrame(() => {{
+            const viewport = document.getElementById("planner-calendar-viewport");
+            viewport.scrollTop = {initial_scroll};
+        }});
+    </script>
     """
