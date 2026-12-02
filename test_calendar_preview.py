@@ -2,7 +2,8 @@ import unittest
 from datetime import date, time
 
 from calendar_preview import (
-    build_calendar_events, build_week_calendar_html, get_week_dates
+    assign_event_lanes, build_calendar_events, build_week_calendar_html,
+    get_week_dates
 )
 
 
@@ -55,9 +56,33 @@ class TestCalendarPreview(unittest.TestCase):
         proposal = events[0]
         self.assertEqual(proposal["start"], time(15))
         self.assertEqual(proposal["end"], time(17))
-        self.assertIn(
-            "Simulated 3–5 PM",
-            build_week_calendar_html(events, self.today)
+        calendar = build_week_calendar_html(events, self.today)
+        self.assertIn("3–5 PM", calendar)
+        self.assertNotIn("Simulated 3–5 PM", calendar)
+
+    def test_overlapping_events_use_separate_lanes(self):
+        events = [
+            {"start_minutes": 840, "end_minutes": 930},
+            {"start_minutes": 900, "end_minutes": 1020},
+            {"start_minutes": 930, "end_minutes": 960},
+        ]
+        assign_event_lanes(events)
+        self.assertEqual(
+            [(event["lane"], event["lane_count"]) for event in events],
+            [(0, 2), (1, 2), (0, 2)],
+        )
+
+        overlapping_exam = self.exam | {
+            "date": self.today,
+            "time": time(15),
+        }
+        calendar_events = build_calendar_events(
+            [overlapping_exam], self.proposal, self.today, include_samples=False
+        )
+        calendar = build_week_calendar_html(calendar_events, self.today)
+        self.assertEqual(
+            calendar.count("width:calc(7.142857% - 6px)"),
+            2,
         )
 
     def test_rest_preview_keeps_existing_events_without_a_proposal(self):

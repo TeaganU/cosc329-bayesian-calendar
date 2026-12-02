@@ -73,8 +73,7 @@ def format_event_time(event):
     end_text = end.strftime("%I:%M %p" if end.minute else "%I %p").lstrip("0")
     if start.strftime("%p") != end.strftime("%p"):
         start_text += f" {start:%p}"
-    prefix = "Simulated " if event["kind"] == "proposal" else ""
-    return f"{prefix}{start_text}–{end_text}"
+    return f"{start_text}–{end_text}"
 
 
 def get_event_minutes(event):
@@ -87,6 +86,43 @@ def get_event_minutes(event):
 
 def format_hour_label(hour):
     return time(hour % 24).strftime("%I %p").lstrip("0")
+
+
+def assign_event_lanes(events):
+    # Place overlapping events in separate lanes within the same day
+    def assign_group(group):
+        lane_ends = []
+        for event in group:
+            lane = next(
+                (
+                    index for index, lane_end in enumerate(lane_ends)
+                    if event["start_minutes"] >= lane_end
+                ),
+                None,
+            )
+            if lane is None:
+                lane = len(lane_ends)
+                lane_ends.append(event["end_minutes"])
+            else:
+                lane_ends[lane] = event["end_minutes"]
+            event["lane"] = lane
+        for event in group:
+            event["lane_count"] = len(lane_ends)
+
+    group = []
+    group_end = 0
+    for event in sorted(
+        events,
+        key=lambda item: (item["start_minutes"], item["end_minutes"]),
+    ):
+        if group and event["start_minutes"] >= group_end:
+            assign_group(group)
+            group = []
+            group_end = 0
+        group.append(event)
+        group_end = max(group_end, event["end_minutes"])
+    if group:
+        assign_group(group)
 
 
 def build_week_calendar_html(events, reference_date):
@@ -116,7 +152,7 @@ def build_week_calendar_html(events, reference_date):
         f'<div class="planner-day-column{" today" if day == reference_date else ""}"></div>'
         for day in days
     )
-    event_blocks = []
+    visible_events = []
     for event in events:
         if event["date"] not in days:
             continue
@@ -130,8 +166,26 @@ def build_week_calendar_html(events, reference_date):
         top = (visible_start - preview_start) / total_minutes * calendar_height
         height = max((visible_end - visible_start) / total_minutes * calendar_height, 32)
         day_index = days.index(event["date"])
-        left = day_index * 100 / 7
-        width = 100 / 7
+        visible_events.append({
+            "event": event,
+            "day_index": day_index,
+            "start_minutes": visible_start,
+            "end_minutes": visible_end,
+            "top": top,
+            "height": height,
+        })
+    for day_index in range(len(days)):
+        assign_event_lanes([
+            item for item in visible_events if item["day_index"] == day_index
+        ])
+
+    event_blocks = []
+    for item in visible_events:
+        event = item["event"]
+        day_width = 100 / 7
+        lane_width = day_width / item["lane_count"]
+        left = item["day_index"] * day_width + item["lane"] * lane_width
+        width = lane_width
         meta = event.get("meta", "")
         tooltip = f'{format_event_time(event)} — {event["title"]}'
         if meta:
@@ -139,7 +193,7 @@ def build_week_calendar_html(events, reference_date):
         event_blocks.append(
             f'<div class="planner-event {escape(event["kind"])}" '
             f'title="{escape(tooltip)}" '
-            f'style="top:{top:.2f}px;height:{height:.2f}px;'
+            f'style="top:{item["top"]:.2f}px;height:{item["height"]:.2f}px;'
             f'left:calc({left:.6f}% + 3px);width:calc({width:.6f}% - 6px)">'
             f'<div class="planner-time">{escape(format_event_time(event))}</div>'
             f'<div class="planner-title">{escape(event["title"])}</div>'
