@@ -30,12 +30,15 @@ class TestCalendarPreview(unittest.TestCase):
         events = build_calendar_events(
             [self.exam], self.proposal, self.today, include_samples=True
         )
-        self.assertEqual([event["kind"] for event in events].count("sample"), 4)
+        self.assertEqual([event["kind"] for event in events].count("sample"), 11)
         self.assertEqual([event["kind"] for event in events].count("exam"), 1)
         self.assertEqual([event["kind"] for event in events].count("proposal"), 1)
 
         calendar = build_week_calendar_html(events, self.today)
         self.assertIn("COSC 329 class", calendar)
+        self.assertIn("Database systems class", calendar)
+        self.assertIn("Algorithms lab", calendar)
+        self.assertIn("Gym", calendar)
         self.assertIn("COSC 329 final exam", calendar)
         self.assertIn("Light review", calendar)
         self.assertIn("Simulated · 60 min", calendar)

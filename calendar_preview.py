@@ -25,16 +25,44 @@ def get_sample_events(reference_date):
             "title": "Algorithms class", "kind": "sample"
         },
         {
+            "date": monday, "start": time(13), "end": time(14, 30),
+            "title": "Database systems class", "kind": "sample"
+        },
+        {
+            "date": monday + timedelta(days=1), "start": time(9), "end": time(10),
+            "title": "Statistics lecture", "kind": "sample"
+        },
+        {
             "date": monday + timedelta(days=1), "start": time(14), "end": time(15, 30),
             "title": "COSC 329 class", "kind": "sample"
+        },
+        {
+            "date": monday + timedelta(days=2), "start": time(9), "end": time(10, 30),
+            "title": "Software engineering class", "kind": "sample"
         },
         {
             "date": monday + timedelta(days=2), "start": time(12), "end": time(13),
             "title": "Lunch", "kind": "sample"
         },
         {
+            "date": monday + timedelta(days=3), "start": time(11), "end": time(12, 30),
+            "title": "Algorithms lab", "kind": "sample"
+        },
+        {
+            "date": monday + timedelta(days=3), "start": time(15), "end": time(16),
+            "title": "Study group", "kind": "sample"
+        },
+        {
+            "date": monday + timedelta(days=4), "start": time(11), "end": time(12),
+            "title": "Office hours", "kind": "sample"
+        },
+        {
             "date": monday + timedelta(days=4), "start": time(16), "end": time(18),
             "title": "Work shift", "kind": "sample"
+        },
+        {
+            "date": monday + timedelta(days=5), "start": time(11), "end": time(12),
+            "title": "Gym", "kind": "sample"
         }
     ]
 

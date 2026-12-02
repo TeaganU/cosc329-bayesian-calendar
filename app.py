@@ -75,7 +75,7 @@ CHECK_IN_QUESTIONS = [
 DEMO_SCENARIOS = {
     "advanced": {
         "name": "Advanced student",
-        "description": "Correct on all three learning checks.",
+        "description": "Strong answers across all three concepts.",
         "answers": {
             "BayesAnswer": "correct",
             "ClusteringAnswer": "correct",
@@ -84,7 +84,7 @@ DEMO_SCENARIOS = {
     },
     "mixed": {
         "name": "Mixed understanding",
-        "description": "A mix of correct, incorrect, and unsure answers.",
+        "description": "Mixed results across the three concepts.",
         "answers": {
             "BayesAnswer": "incorrect",
             "ClusteringAnswer": "correct",
@@ -93,7 +93,7 @@ DEMO_SCENARIOS = {
     },
     "struggling": {
         "name": "Struggling student",
-        "description": "Mostly unsure or incorrect answers.",
+        "description": "Needs support across most concepts.",
         "answers": {
             "BayesAnswer": "not_sure",
             "ClusteringAnswer": "incorrect",
@@ -195,7 +195,7 @@ def start_new_exam():
 
 
 def load_demo_scenario(scenario_key):
-    # Save a reusable demo exam that follows the normal recommendation flow
+    # Replace the previous demo exam so only the active scenario is shown
     scenario = DEMO_SCENARIOS[scenario_key]
     evidence = scenario["answers"] | {"CurrentStress": "medium"}
     demo_title = f"{scenario['name']} demo"
@@ -205,10 +205,11 @@ def load_demo_scenario(scenario_key):
         time(9),
         evidence
     )
+    demo_exam["demo_scenario"] = scenario_key
     selected = next(
         (
             index for index, exam in enumerate(st.session_state.exams)
-            if exam["title"] == demo_title
+            if "demo_scenario" in exam
         ),
         None,
     )
@@ -235,7 +236,7 @@ def render_demo_scenarios():
     columns = st.columns(3)
     for column, (key, scenario) in zip(columns, DEMO_SCENARIOS.items()):
         with column:
-            with st.container(border=True):
+            with st.container(border=True, height=190):
                 st.markdown(f"**{scenario['name']}**")
                 st.caption(scenario["description"])
                 st.button(
@@ -281,7 +282,10 @@ def render_exam_form():
     except ValueError as error:
         exam = None
         error_message = str(error)
-    dirty = exam is None or exam != saved
+    saved_inputs = None if saved is None else {
+        key: saved[key] for key in ["title", "date", "time", "student_evidence"]
+    }
+    dirty = exam is None or exam != saved_inputs
     if dirty:
         st.session_state.recommendation = None
         st.session_state.calendar_proposal = None

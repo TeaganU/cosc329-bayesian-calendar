@@ -147,14 +147,16 @@ class TestApp(unittest.TestCase):
                 ("not_sure", "incorrect", "not_sure"), "Focused study"
             ),
         }
+        app = AppTest.from_file(
+            str(Path(__file__).with_name("app.py")), default_timeout=15
+        ).run()
         for scenario, (answers, action) in cases.items():
             with self.subTest(scenario=scenario):
-                app = AppTest.from_file(
-                    str(Path(__file__).with_name("app.py")), default_timeout=15
-                ).run()
                 app.button(key=f"demo_{scenario}").click().run()
 
+                self.assertEqual(len(app.session_state["exams"]), 1)
                 exam = app.session_state["exams"][0]
+                self.assertEqual(exam["demo_scenario"], scenario)
                 evidence = exam["student_evidence"]
                 self.assertEqual(exam["date"], date.today() + timedelta(days=4))
                 self.assertEqual(exam["time"], time(9))
