@@ -3,20 +3,34 @@ from pgmpy.inference import VariableElimination
 from pgmpy.models import DiscreteBayesianNetwork
 
 
-def build_model():
-    # Define states
-    states = {
-        "BayesDifficulty": ["easy", "medium", "hard"],
-        "ClusteringDifficulty": ["easy", "medium", "hard"],
-        "UtilityDifficulty": ["easy", "medium", "hard"],
-        "DaysRemaining": ["near", "moderate", "far"],
-        "CurrentStress": ["low", "medium", "high"],
-        "ExamReadiness": ["low", "medium", "high"],
-        "CrammingRisk": ["low", "medium", "high"]
-    }
+DIFFICULTY_VARIABLES = [
+    "BayesDifficulty", "ClusteringDifficulty", "UtilityDifficulty"
+]
 
+ANSWER_VARIABLES = [
+    "BayesAnswer", "ClusteringAnswer", "UtilityAnswer"
+]
+
+STATES = {
+    "BayesDifficulty": ["easy", "medium", "hard"],
+    "ClusteringDifficulty": ["easy", "medium", "hard"],
+    "UtilityDifficulty": ["easy", "medium", "hard"],
+    "BayesAnswer": ["incorrect", "correct", "not_sure"],
+    "ClusteringAnswer": ["incorrect", "correct", "not_sure"],
+    "UtilityAnswer": ["incorrect", "correct", "not_sure"],
+    "DaysRemaining": ["near", "moderate", "far"],
+    "CurrentStress": ["low", "medium", "high"],
+    "ExamReadiness": ["low", "medium", "high"],
+    "CrammingRisk": ["low", "medium", "high"]
+}
+
+
+def build_model():
     # Define dependencies
     model = DiscreteBayesianNetwork([
+        ("BayesDifficulty", "BayesAnswer"),
+        ("ClusteringDifficulty", "ClusteringAnswer"),
+        ("UtilityDifficulty", "UtilityAnswer"),
         ("BayesDifficulty", "ExamReadiness"),
         ("ClusteringDifficulty", "ExamReadiness"),
         ("UtilityDifficulty", "ExamReadiness"),
@@ -34,7 +48,26 @@ def build_model():
             variable=variable,
             variable_card=3,
             values=[[1 / 3], [1 / 3], [1 / 3]],
-            state_names={variable: states[variable]}
+            state_names={variable: STATES[variable]}
+        ))
+
+    # Define how likely each answer is for each difficulty
+    answer_cpds = []
+    for difficulty, answer in zip(DIFFICULTY_VARIABLES, ANSWER_VARIABLES):
+        answer_cpds.append(TabularCPD(
+            variable=answer,
+            variable_card=3,
+            values=[
+                [0.08, 0.40, 0.50],  # Incorrect
+                [0.90, 0.40, 0.10],  # Correct
+                [0.02, 0.20, 0.40],  # Not sure
+            ],
+            evidence=[difficulty],
+            evidence_card=[3],
+            state_names={
+                answer: STATES[answer],
+                difficulty: STATES[difficulty]
+            }
         ))
 
     # Define readiness CPT
@@ -63,7 +96,7 @@ def build_model():
         evidence=["BayesDifficulty", "ClusteringDifficulty", "UtilityDifficulty"],
         evidence_card=[3, 3, 3],
         state_names={
-            variable: states[variable] for variable in [
+            variable: STATES[variable] for variable in [
                 "ExamReadiness", "BayesDifficulty",
                 "ClusteringDifficulty", "UtilityDifficulty"
             ]
@@ -96,14 +129,14 @@ def build_model():
         evidence=["ExamReadiness", "DaysRemaining", "CurrentStress"],
         evidence_card=[3, 3, 3],
         state_names={
-            variable: states[variable] for variable in [
+            variable: STATES[variable] for variable in [
                 "CrammingRisk", "ExamReadiness", "DaysRemaining", "CurrentStress"
             ]
         }
     )
 
     # Validate model
-    model.add_cpds(cpd_readiness, cpd_cramming)
+    model.add_cpds(*answer_cpds, cpd_readiness, cpd_cramming)
     model.check_model()
     return model
 
@@ -117,3 +150,16 @@ def infer_student(model, evidence):
         joint=True,
         show_progress=False
     )
+
+
+def infer_difficulties(model, evidence):
+    # Estimate each hidden concept difficulty from the observed answers
+    inference = VariableElimination(model)
+    return {
+        variable: inference.query(
+            variables=[variable],
+            evidence=evidence,
+            show_progress=False
+        )
+        for variable in DIFFICULTY_VARIABLES
+    }

@@ -22,9 +22,9 @@ Rather than scheduling study time equally across all topics, the system will use
 
 ## Current Progress
 
-The Bayesian network and inference are implemented. The model has 7 variables, each with 3 states. It estimates exam readiness and cramming risk using the student's difficulty with 3 concepts, days remaining, and current stress.
+The Bayesian network and inference are implemented. The model has 10 variables, each with 3 states. A three-question knowledge check provides observable evidence about 3 hidden concept-difficulty variables. The model uses those difficulties, days remaining, and current stress to estimate exam readiness and cramming risk.
 
-Expected utility and action selection are also implemented. The system compares focused study, light review, and rest, then selects the action with the highest expected utility. Exam-date handling and Google Calendar integration are still to be implemented.
+Expected utility, action selection, exam-date handling, and the local Streamlit interface are also implemented. The system compares focused study, light review, and rest, then selects the action with the highest expected utility. Google Calendar integration is still to be implemented.
 
 ## Setup and Running
 
@@ -51,20 +51,26 @@ The model and decision functions return results without printing or writing file
 
 | Variable | States | Purpose |
 | --- | --- | --- |
-| BayesDifficulty | easy, medium, hard | Difficulty with Bayesian inference |
-| ClusteringDifficulty | easy, medium, hard | Difficulty with clustering |
-| UtilityDifficulty | easy, medium, hard | Difficulty with expected utility |
+| BayesDifficulty | easy, medium, hard | Hidden difficulty with Bayesian reasoning |
+| ClusteringDifficulty | easy, medium, hard | Hidden difficulty with clustering |
+| UtilityDifficulty | easy, medium, hard | Hidden difficulty with expected utility |
+| BayesAnswer | incorrect, correct, not_sure | Observed result of the Bayesian question |
+| ClusteringAnswer | incorrect, correct, not_sure | Observed result of the clustering question |
+| UtilityAnswer | incorrect, correct, not_sure | Observed result of the expected-utility question |
 | DaysRemaining | near, moderate, far | Time remaining before the exam |
 | CurrentStress | low, medium, high | Student's reported stress |
 | ExamReadiness | low, medium, high | Estimated overall preparation |
 | CrammingRisk | low, medium, high | Estimated risk of stressful last-minute studying |
 
-Difficulty means how difficult the student currently finds the concept. It is used as an indication of their understanding. It does not describe an objective difficulty shared by every student.
+Difficulty means how difficult the student currently finds the concept. It is inferred from a lightweight knowledge-check answer and does not describe an objective difficulty shared by every student. One question cannot measure mastery reliably, so these estimates are demonstration assumptions rather than formal assessments.
 
 For DaysRemaining, near means 0-2 days, moderate means 3-6 days, and far means 7 or more days. The current demo supplies these categories directly. Converting exam dates into categories will be added with scheduling.
 
 ```mermaid
 flowchart TD
+    B[BayesDifficulty] --> BA[BayesAnswer]
+    C[ClusteringDifficulty] --> CA[ClusteringAnswer]
+    U[UtilityDifficulty] --> UA[UtilityAnswer]
     B[BayesDifficulty] --> R[ExamReadiness]
     C[ClusteringDifficulty] --> R
     U[UtilityDifficulty] --> R
@@ -75,7 +81,17 @@ flowchart TD
 
 ## CPT Assumptions
 
-The probabilities are handcrafted assumptions, not values learned from student data. All input variables have uniform priors of 1/3 for each state. These priors are used when evidence is missing. The demo supplies all five inputs, so their priors cancel when conditioning on that evidence.
+The probabilities are handcrafted assumptions, not values learned from student data. The 3 difficulty variables, DaysRemaining, and CurrentStress have uniform priors of 1/3 for each state. The website observes the three answers, DaysRemaining, and CurrentStress. The direct-difficulty demo conditions on the hidden difficulty states so it can clearly demonstrate the required easy, mixed, and hard scenarios.
+
+Each answer CPT uses the same assumptions:
+
+| Answer result | Easy difficulty | Medium difficulty | Hard difficulty |
+| --- | --- | --- | --- |
+| Incorrect | 0.08 | 0.40 | 0.50 |
+| Correct | 0.90 | 0.40 | 0.10 |
+| Not sure | 0.02 | 0.20 | 0.40 |
+
+A correct answer is most likely when the concept is easy. Incorrect and not-sure answers become more likely as difficulty increases. No value is 0 or 1 because one answer does not determine mastery with certainty.
 
 The readiness CPT treats the three concepts as equally important. To choose its columns consistently, easy counts as 0, medium as 1, and hard as 2. The total difficulty determines the probabilities below.
 
@@ -95,7 +111,7 @@ These totals explain how the CPTs were filled. They are not extra network variab
 
 More difficulty shifts probability towards low readiness. Lower readiness, less time, and higher stress shift probability towards high cramming risk. No outcome has probability 0 or 1 because the inputs do not determine the student's outcome with certainty.
 
-The model assumes the five input variables are independent before observing evidence. Stress and days remaining affect cramming risk but do not directly change estimated readiness. Readiness is a simplified estimate of preparation, not a validated probability of passing an exam.
+The model assumes the 3 concept difficulties, stress, and days remaining are independent before observing evidence. Each answer depends only on its corresponding difficulty. Stress and days remaining affect cramming risk but do not directly change estimated readiness. Readiness is a simplified estimate of preparation, not a validated probability of passing an exam.
 
 ## Inference
 
@@ -105,7 +121,9 @@ The model assumes the five input variables are independent before observing evid
 P(ExamReadiness, CrammingRisk | evidence)
 ```
 
-The result contains all 9 combinations of readiness and risk. Keeping the joint distribution allows the utility calculation to use both variables together later. The demo also sums over each variable to display the individual distributions.
+For the website, evidence contains BayesAnswer, ClusteringAnswer, UtilityAnswer, DaysRemaining, and CurrentStress. The result contains all 9 combinations of readiness and risk. Keeping the joint distribution allows the utility calculation to use both variables together later.
+
+`infer_difficulties(model, evidence)` also queries each hidden difficulty distribution so the interface can explain how the knowledge-check answers affected the model.
 
 ## Actions and Utility
 
@@ -165,7 +183,7 @@ Cramming risk combines readiness, time, and stress. Here it is used as an indica
 python -m unittest -v
 ```
 
-The model tests check valid CPTs, a hand-calculated joint distribution, missing evidence, invalid evidence, and the effect of changing inputs. They cover all 243 complete input combinations when checking normalization and the effect of urgency and stress. They also check that increasing any concept's difficulty reduces the probability of high readiness.
+The model tests check the 10-variable limit, valid CPTs, answer likelihoods, inferred concept difficulty, a hand-calculated joint distribution, missing evidence, invalid evidence, and the effect of changing inputs. They cover all 243 direct-difficulty combinations when checking normalization and the effect of urgency and stress. They also check that increasing any concept's difficulty reduces the probability of high readiness.
 
 The decision tests check hand-calculated expected utilities, reordered variable/state labels, uncertainty, exact ties, stress costs, and different actions for different difficulties. Across all 243 complete inputs, they check finite utilities and selection of a maximum-utility action.
 
