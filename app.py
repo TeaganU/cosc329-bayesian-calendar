@@ -3,6 +3,7 @@ from datetime import date, time, timedelta
 import streamlit as st
 
 from calendar_plan import create_calendar_proposal
+from calendar_preview import build_calendar_events, build_week_calendar_html
 from decision import ACTION_MINUTES, get_meu_action
 from exams import STRESS_STATES, create_exam, get_exam_evidence
 from model import build_model, infer_difficulties, infer_student
@@ -275,7 +276,10 @@ def render_recommendation(exam, dirty):
 
     st.markdown("#### Calendar plan")
     if action == "Rest":
-        st.info("No study event is recommended for today.")
+        st.info(
+            "Rest recommendation: no study session is added. Existing calendar "
+            "events remain unchanged."
+        )
     else:
         proposal = st.session_state.calendar_proposal
         st.caption("Status: Unsaved proposal")
@@ -283,6 +287,21 @@ def render_recommendation(exam, dirty):
             f"Preview: {proposal['duration_minutes']} minutes of {action.lower()}. "
             "No Google Calendar event has been created yet."
         )
+    show_samples = st.toggle(
+        "Show sample calendar events", value=True, key="show_sample_calendar",
+        help="Uses demonstration data only. It does not read or change Google Calendar."
+    )
+    if show_samples:
+        st.caption(
+            "Sample events are demonstration data shown only in this website. "
+            "They are not from your Google Calendar."
+        )
+    calendar_events = build_calendar_events(
+        st.session_state.exams, st.session_state.calendar_proposal,
+        today, include_samples=show_samples
+    )
+    st.markdown("**Week preview** · Sample · Exam · Unsaved proposal")
+    st.html(build_week_calendar_html(calendar_events, today))
 
 
 def get_most_likely(factor, variable):

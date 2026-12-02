@@ -1,0 +1,58 @@
+import unittest
+from datetime import date, time
+
+from calendar_preview import (
+    build_calendar_events, build_week_calendar_html, get_week_dates
+)
+
+
+class TestCalendarPreview(unittest.TestCase):
+    def setUp(self):
+        self.today = date(2026, 12, 2)
+        self.exam = {
+            "title": "COSC 329 final", "date": date(2026, 12, 4),
+            "time": time(14), "student_evidence": {}
+        }
+        self.proposal = {
+            "status": "unsaved", "exam_title": "COSC 329 final",
+            "date": self.today, "action": "Light review", "duration_minutes": 60
+        }
+
+    def test_week_runs_from_monday_to_sunday(self):
+        self.assertEqual(get_week_dates(self.today), [
+            date(2026, 11, 30), date(2026, 12, 1), date(2026, 12, 2),
+            date(2026, 12, 3), date(2026, 12, 4), date(2026, 12, 5),
+            date(2026, 12, 6)
+        ])
+
+    def test_combine_sample_exam_and_proposal_events(self):
+        events = build_calendar_events(
+            [self.exam], self.proposal, self.today, include_samples=True
+        )
+        self.assertEqual([event["kind"] for event in events].count("sample"), 4)
+        self.assertEqual([event["kind"] for event in events].count("exam"), 1)
+        self.assertEqual([event["kind"] for event in events].count("proposal"), 1)
+
+        calendar = build_week_calendar_html(events, self.today)
+        self.assertIn("Sample: COSC 329 lecture", calendar)
+        self.assertIn("COSC 329 final exam", calendar)
+        self.assertIn("Light review (60 min)", calendar)
+        self.assertIn("Time not chosen", calendar)
+
+    def test_rest_preview_keeps_existing_events_without_a_proposal(self):
+        events = build_calendar_events(
+            [self.exam], None, self.today, include_samples=True
+        )
+        self.assertTrue(any(event["kind"] == "sample" for event in events))
+        self.assertTrue(any(event["kind"] == "exam" for event in events))
+        self.assertFalse(any(event["kind"] == "proposal" for event in events))
+
+    def test_sample_events_can_be_hidden(self):
+        events = build_calendar_events(
+            [self.exam], self.proposal, self.today, include_samples=False
+        )
+        self.assertEqual([event["kind"] for event in events], ["exam", "proposal"])
+
+
+if __name__ == "__main__":
+    unittest.main()
