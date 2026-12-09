@@ -66,9 +66,30 @@ def get_sample_events(reference_date):
     ]
 
 
-def build_calendar_events(exams, proposal, reference_date, include_samples=True):
-    # Combine sample events, saved exams, and the current unsaved proposal
+def build_calendar_events(
+    exams, proposal, reference_date, include_samples=True, google_events=None
+):
+    # Combine calendar events, saved exams, and the current proposal
     events = get_sample_events(reference_date) if include_samples else []
+    for event in google_events or []:
+        if event["all_day"]:
+            event_date = event["start"]
+            start = time.min
+            end = None
+            meta = "Google Calendar · All day"
+        else:
+            event_date = event["start"].date()
+            start = event["start"].time()
+            end = event["end"].time()
+            meta = "Google Calendar"
+        events.append({
+            "date": event_date,
+            "start": start,
+            "end": end,
+            "title": event["title"],
+            "meta": meta,
+            "kind": "google",
+        })
     for exam in exams:
         events.append({
             "date": exam["date"],

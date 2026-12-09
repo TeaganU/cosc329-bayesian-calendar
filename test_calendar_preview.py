@@ -126,6 +126,30 @@ class TestCalendarPreview(unittest.TestCase):
         )
         self.assertEqual([event["kind"] for event in events], ["exam", "proposal"])
 
+    def test_google_events_are_added_to_the_preview(self):
+        zone = ZoneInfo("America/Vancouver")
+        google_events = [
+            {
+                "id": "class-1", "title": "COSC 329 lab", "all_day": False,
+                "start": datetime(2026, 12, 2, 10, tzinfo=zone),
+                "end": datetime(2026, 12, 2, 11, 30, tzinfo=zone),
+            },
+            {
+                "id": "break-1", "title": "Study break", "all_day": True,
+                "start": date(2026, 12, 3), "end": date(2026, 12, 4),
+            },
+        ]
+
+        events = build_calendar_events(
+            [], None, self.today, include_samples=False,
+            google_events=google_events
+        )
+
+        self.assertEqual([event["kind"] for event in events], ["google", "google"])
+        self.assertEqual(events[0]["start"], time(10))
+        self.assertEqual(events[0]["end"], time(11, 30))
+        self.assertEqual(events[1]["meta"], "Google Calendar · All day")
+
 
 if __name__ == "__main__":
     unittest.main()
