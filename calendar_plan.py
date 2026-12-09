@@ -57,6 +57,10 @@ def validate_proposal_timing(proposal, exam, now=None):
 
     if proposal["start"] < now.astimezone(zone):
         raise CalendarPlanError("Choose a study-session start time in the future.")
+    if proposal["end"].date() != proposal["date"]:
+        raise CalendarPlanError(
+            "The full recommended session must fit before the end of today."
+        )
     exam_start = get_exam_datetime(
         exam["date"], exam["time"], exam["time_zone"]
     )
@@ -96,3 +100,36 @@ def validate_calendar_availability(proposal, events):
     if conflicts:
         raise CalendarConflictError(conflicts)
     return proposal
+
+
+def find_available_start_times(
+    proposal, exam, events, now=None, step_minutes=15
+):
+    """Find times when the full recommended action can fit today."""
+    zone = ZoneInfo(proposal["time_zone"])
+    if now is None:
+        now = datetime.now(zone)
+    else:
+        now = now.astimezone(zone)
+    if now.date() != proposal["date"]:
+        return []
+
+    candidate = now.replace(second=0, microsecond=0)
+    remainder = candidate.minute % step_minutes
+    if remainder or now.second or now.microsecond:
+        candidate += timedelta(minutes=step_minutes - remainder)
+
+    available = []
+    while candidate.date() == proposal["date"]:
+        candidate_proposal = set_proposal_start(
+            proposal, candidate.time().replace(tzinfo=None),
+            proposal["time_zone"]
+        )
+        try:
+            validate_proposal_timing(candidate_proposal, exam, now)
+            validate_calendar_availability(candidate_proposal, events)
+            available.append(candidate.time().replace(tzinfo=None))
+        except CalendarPlanError:
+            pass
+        candidate += timedelta(minutes=step_minutes)
+    return available

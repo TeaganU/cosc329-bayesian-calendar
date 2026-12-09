@@ -5,6 +5,7 @@ import streamlit as st
 from calendar_plan import (
     DEFAULT_STUDY_START,
     create_calendar_proposal,
+    find_available_start_times,
     set_proposal_start,
     validate_proposal_timing,
 )
@@ -402,6 +403,13 @@ def render_recommendation(exam, dirty):
         )
         if st.session_state.calendar_timing_error:
             st.error(st.session_state.calendar_timing_error)
+        available_times = find_available_start_times(proposal, exam, [])
+        if not available_times:
+            st.warning(
+                f"The full {proposal['duration_minutes']}-minute {action.lower()} "
+                "session cannot fit today. The recommendation has not been "
+                "replaced with a shorter action."
+            )
     show_samples = st.toggle(
         "Show sample calendar events", value=True, key="show_sample_calendar",
         help="Uses demonstration data only. It does not read or change Google Calendar."

@@ -6,6 +6,7 @@ from calendar_plan import (
     CalendarConflictError,
     CalendarPlanError,
     create_calendar_proposal,
+    find_available_start_times,
     find_calendar_conflicts,
     set_proposal_start,
     validate_calendar_availability,
@@ -148,6 +149,51 @@ class TestCalendarPlan(unittest.TestCase):
 
         self.assertEqual(
             [event["title"] for event in conflicts], ["Reading week"]
+        )
+
+    def test_finds_only_times_that_fit_the_recommended_duration(self):
+        zone = ZoneInfo("America/Vancouver")
+        now = datetime(2026, 12, 2, 9, tzinfo=zone)
+        exam = {
+            "date": date(2026, 12, 2),
+            "time": time(10),
+            "time_zone": "America/Vancouver",
+        }
+        light = create_calendar_proposal(
+            {"title": "COSC 329", "time_zone": "America/Vancouver"},
+            "Light review", date(2026, 12, 2), time(9)
+        )
+        focused = create_calendar_proposal(
+            {"title": "COSC 329", "time_zone": "America/Vancouver"},
+            "Focused study", date(2026, 12, 2), time(9)
+        )
+
+        self.assertEqual(
+            find_available_start_times(light, exam, [], now), [time(9)]
+        )
+        self.assertEqual(
+            find_available_start_times(focused, exam, [], now), []
+        )
+        self.assertEqual(focused["action"], "Focused study")
+        self.assertEqual(focused["duration_minutes"], 120)
+
+    def test_session_cannot_run_past_the_end_of_today(self):
+        zone = ZoneInfo("America/Vancouver")
+        now = datetime(2026, 12, 2, 22, 55, tzinfo=zone)
+        exam = {
+            "date": date(2026, 12, 3),
+            "time": time(12),
+            "time_zone": "America/Vancouver",
+        }
+        proposal = create_calendar_proposal(
+            {"title": "COSC 329", "time_zone": "America/Vancouver"},
+            "Focused study", date(2026, 12, 2), time(23)
+        )
+
+        with self.assertRaisesRegex(CalendarPlanError, "end of today"):
+            validate_proposal_timing(proposal, exam, now)
+        self.assertEqual(
+            find_available_start_times(proposal, exam, [], now), []
         )
 
     def test_rest_has_no_proposal(self):
