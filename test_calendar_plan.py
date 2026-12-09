@@ -3,9 +3,12 @@ from datetime import date, datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
 from calendar_plan import (
+    CalendarConflictError,
     CalendarPlanError,
     create_calendar_proposal,
+    find_calendar_conflicts,
     set_proposal_start,
+    validate_calendar_availability,
     validate_proposal_timing,
 )
 
@@ -83,6 +86,69 @@ class TestCalendarPlan(unittest.TestCase):
         proposal["end"] = exam_datetime + timedelta(minutes=1)
         with self.assertRaisesRegex(CalendarPlanError, "before the exam"):
             validate_proposal_timing(proposal, exam, now)
+
+    def test_detects_timed_overlap_but_allows_touching_boundaries(self):
+        proposal = create_calendar_proposal(
+            {"title": "COSC 329", "time_zone": "America/Vancouver"},
+            "Light review",
+            date(2026, 12, 2),
+            time(10),
+        )
+        zone = ZoneInfo("America/Vancouver")
+        events = [
+            {
+                "title": "Earlier class", "all_day": False,
+                "start": datetime(2026, 12, 2, 9, tzinfo=zone),
+                "end": datetime(2026, 12, 2, 10, tzinfo=zone),
+            },
+            {
+                "title": "Conflicting class", "all_day": False,
+                "start": datetime(2026, 12, 2, 10, 30, tzinfo=zone),
+                "end": datetime(2026, 12, 2, 11, 30, tzinfo=zone),
+            },
+            {
+                "title": "Later class", "all_day": False,
+                "start": datetime(2026, 12, 2, 11, tzinfo=zone),
+                "end": datetime(2026, 12, 2, 12, tzinfo=zone),
+            },
+        ]
+
+        conflicts = find_calendar_conflicts(proposal, events)
+
+        self.assertEqual(
+            [event["title"] for event in conflicts], ["Conflicting class"]
+        )
+        with self.assertRaisesRegex(
+            CalendarConflictError, "Conflicting class"
+        ):
+            validate_calendar_availability(proposal, events)
+
+    def test_all_day_events_are_busy_and_transparent_events_are_free(self):
+        proposal = create_calendar_proposal(
+            {"title": "COSC 329", "time_zone": "America/Vancouver"},
+            "Focused study",
+            date(2026, 12, 2),
+            time(15),
+        )
+        zone = ZoneInfo("America/Vancouver")
+        events = [
+            {
+                "title": "Reading week", "all_day": True,
+                "start": date(2026, 12, 2), "end": date(2026, 12, 3),
+            },
+            {
+                "title": "Available office hours", "all_day": False,
+                "start": datetime(2026, 12, 2, 15, tzinfo=zone),
+                "end": datetime(2026, 12, 2, 17, tzinfo=zone),
+                "busy": False,
+            },
+        ]
+
+        conflicts = find_calendar_conflicts(proposal, events)
+
+        self.assertEqual(
+            [event["title"] for event in conflicts], ["Reading week"]
+        )
 
     def test_rest_has_no_proposal(self):
         self.assertIsNone(

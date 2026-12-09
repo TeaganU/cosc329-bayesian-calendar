@@ -380,6 +380,7 @@ class TestGoogleCalendarSelectionAndEventReading(unittest.TestCase):
                         "summary": "Study break",
                         "start": {"date": "2026-12-10"},
                         "end": {"date": "2026-12-11"},
+                        "transparency": "transparent",
                     }
                 ]
             },
@@ -398,6 +399,7 @@ class TestGoogleCalendarSelectionAndEventReading(unittest.TestCase):
         self.assertEqual(events[1]["start"], date(2026, 12, 10))
         self.assertEqual(events[1]["end"], date(2026, 12, 11))
         self.assertTrue(events[1]["all_day"])
+        self.assertFalse(events[1]["busy"])
         self.assertEqual(
             [call.kwargs["pageToken"] for call in list_request.call_args_list],
             [None, "page-2"],

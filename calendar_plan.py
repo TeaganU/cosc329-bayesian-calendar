@@ -12,6 +12,13 @@ class CalendarPlanError(ValueError):
     pass
 
 
+class CalendarConflictError(CalendarPlanError):
+    def __init__(self, conflicts):
+        self.conflicts = conflicts
+        titles = ", ".join(event["title"] for event in conflicts)
+        super().__init__(f"This time overlaps with: {titles}.")
+
+
 def create_calendar_proposal(
     exam, action, plan_date, start_time=DEFAULT_STUDY_START
 ):
@@ -57,4 +64,35 @@ def validate_proposal_timing(proposal, exam, now=None):
         raise CalendarPlanError(
             "The study session must finish before the exam starts."
         )
+    return proposal
+
+
+def find_calendar_conflicts(proposal, events):
+    """Return busy events that overlap the proposed session."""
+    conflicts = []
+    zone = ZoneInfo(proposal["time_zone"])
+    proposal_start = proposal["start"]
+    proposal_end = proposal["end"]
+
+    for event in events:
+        if not event.get("busy", True):
+            continue
+        if event["all_day"]:
+            event_start = datetime.combine(
+                event["start"], time.min, tzinfo=zone
+            )
+            event_end = datetime.combine(event["end"], time.min, tzinfo=zone)
+        else:
+            event_start = event["start"].astimezone(zone)
+            event_end = event["end"].astimezone(zone)
+        if proposal_start < event_end and proposal_end > event_start:
+            conflicts.append(event)
+    return conflicts
+
+
+def validate_calendar_availability(proposal, events):
+    """Reject a proposal that overlaps current calendar data."""
+    conflicts = find_calendar_conflicts(proposal, events)
+    if conflicts:
+        raise CalendarConflictError(conflicts)
     return proposal
