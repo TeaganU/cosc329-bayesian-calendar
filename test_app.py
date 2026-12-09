@@ -1,6 +1,8 @@
 import unittest
-from datetime import date, time, timedelta
+from datetime import date, datetime, time, timedelta
 from pathlib import Path
+from unittest.mock import Mock
+from zoneinfo import ZoneInfo
 
 from streamlit.testing.v1 import AppTest
 
@@ -314,6 +316,70 @@ class TestApp(unittest.TestCase):
         probabilities = self.app.table[-1].value
         self.assertEqual(probabilities["State"].tolist(), ["low", "medium", "high"])
         self.assertAlmostEqual(probabilities["Probability"].astype(float).sum(), 1, places=3)
+
+    def test_google_calendar_save_writes_once_across_ui_reruns(self):
+        service = Mock()
+        created_events = []
+        events_api = service.events.return_value
+        events_api.list.return_value.execute.side_effect = lambda: {
+            "items": created_events.copy()
+        }
+
+        def insert_event(calendarId, body):
+            request = Mock()
+            saved = body | {
+                "htmlLink": "https://calendar.google.com/saved-event"
+            }
+            request.execute.return_value = saved
+            created_events.append(saved)
+            return request
+
+        events_api.insert.side_effect = insert_event
+        app = self.create_connected_calendar_app(service)
+        self.save_exam_in_app(app)
+        app.button(key="recommend").click().run()
+        self.set_future_study_time(app)
+
+        app.button(key="save_google_event").click().run()
+
+        self.assertFalse(app.exception)
+        self.assertEqual(events_api.insert.call_count, 1)
+        saved = app.session_state["exams"][0]["calendar_event"]
+        self.assertEqual(saved["event_id"], created_events[0]["id"])
+        app.run()
+        self.assertEqual(events_api.insert.call_count, 1)
+
+    def create_connected_calendar_app(self, service):
+        app = AppTest.from_file(
+            str(Path(__file__).with_name("app.py")), default_timeout=15
+        )
+        app.session_state["google_calendar_service"] = service
+        app.session_state["google_calendars"] = [{
+            "id": "study-calendar",
+            "name": "Bayesian Study Planner",
+            "primary": False,
+            "writable": True,
+            "time_zone": "America/Vancouver",
+        }]
+        app.session_state["google_calendar_id"] = "study-calendar"
+        app.session_state["google_calendar_events"] = []
+        return app.run()
+
+    def save_exam_in_app(self, app):
+        app.text_input(key="exam_title").set_value("COSC 329")
+        app.date_input(key="exam_date").set_value(date.today() + timedelta(days=4))
+        app.time_input(key="exam_time").set_value(time(14))
+        app.radio(key="bayes_answer").set_value("incorrect")
+        app.radio(key="clustering_answer").set_value("correct")
+        app.radio(key="utility_answer").set_value("not_sure")
+        app.button(key="save_exam").click().run()
+
+    def set_future_study_time(self, app):
+        now = datetime.now(ZoneInfo("America/Vancouver"))
+        future = now + timedelta(hours=2)
+        app.time_input(key="study_start_time").set_value(
+            future.time().replace(second=0, microsecond=0)
+        ).run()
 
 
 if __name__ == "__main__":
