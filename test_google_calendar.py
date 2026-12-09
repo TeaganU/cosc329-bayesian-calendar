@@ -1,5 +1,6 @@
 import tempfile
 import unittest
+from datetime import date, datetime, timezone
 from pathlib import Path
 from unittest.mock import Mock, patch
 
@@ -8,8 +9,13 @@ from google.auth.exceptions import RefreshError
 from google_calendar import (
     CALENDAR_SCOPES,
     CalendarAuthenticationError,
+    CalendarSelectionError,
     authenticate_google_calendar,
     build_google_calendar_service,
+    get_selectable_calendars,
+    list_calendars,
+    read_calendar_events,
+    select_calendar,
 )
 
 
@@ -117,6 +123,114 @@ class TestGoogleCalendarAuthentication(unittest.TestCase):
         )
         build.assert_called_once_with(
             "calendar", "v3", credentials=credentials, cache_discovery=False
+        )
+class TestGoogleCalendarReading(unittest.TestCase):
+    def test_lists_all_calendar_pages_and_permissions(self):
+        service = Mock()
+        list_request = service.calendarList.return_value.list
+        list_request.return_value.execute.side_effect = [
+            {
+                "items": [
+                    {
+                        "id": "primary@example.com",
+                        "summary": "Personal",
+                        "primary": True,
+                        "accessRole": "owner",
+                        "timeZone": "America/Vancouver",
+                    }
+                ],
+                "nextPageToken": "page-2",
+            },
+            {
+                "items": [
+                    {
+                        "id": "study-calendar",
+                        "summary": "Bayesian Study Planner",
+                        "accessRole": "writer",
+                        "timeZone": "America/Vancouver",
+                    },
+                    {
+                        "id": "holidays",
+                        "summary": "Holidays",
+                        "accessRole": "reader",
+                    },
+                ]
+            },
+        ]
+
+        calendars = list_calendars(service)
+
+        self.assertEqual(len(calendars), 3)
+        self.assertTrue(calendars[0]["primary"])
+        self.assertTrue(calendars[1]["writable"])
+        self.assertFalse(calendars[2]["writable"])
+        self.assertEqual(
+            get_selectable_calendars(calendars), [calendars[1]]
+        )
+        self.assertEqual(
+            [call.kwargs["pageToken"] for call in list_request.call_args_list],
+            [None, "page-2"],
+        )
+    def test_selection_rejects_primary_and_read_only_calendars(self):
+        calendars = [
+            {"id": "primary", "primary": True, "writable": True},
+            {"id": "read-only", "primary": False, "writable": False},
+            {"id": "study", "primary": False, "writable": True},
+        ]
+
+        self.assertEqual(
+            select_calendar(calendars, "study"), calendars[2]
+        )
+        with self.assertRaisesRegex(CalendarSelectionError, "primary"):
+            select_calendar(calendars, "primary")
+        with self.assertRaisesRegex(CalendarSelectionError, "can edit"):
+            select_calendar(calendars, "read-only")
+        with self.assertRaisesRegex(CalendarSelectionError, "not found"):
+            select_calendar(calendars, "missing")
+
+    def test_reads_timed_and_all_day_events_across_pages(self):
+        service = Mock()
+        list_request = service.events.return_value.list
+        list_request.return_value.execute.side_effect = [
+            {
+                "items": [
+                    {
+                        "id": "class-1",
+                        "summary": "COSC 329 class",
+                        "start": {"dateTime": "2026-12-09T14:00:00-08:00"},
+                        "end": {"dateTime": "2026-12-09T15:30:00-08:00"},
+                    }
+                ],
+                "nextPageToken": "page-2",
+            },
+            {
+                "items": [
+                    {
+                        "id": "holiday-1",
+                        "summary": "Study break",
+                        "start": {"date": "2026-12-10"},
+                        "end": {"date": "2026-12-11"},
+                    }
+                ]
+            },
+        ]
+        range_start = datetime(2026, 12, 7, tzinfo=timezone.utc)
+        range_end = datetime(2026, 12, 14, tzinfo=timezone.utc)
+
+        events = read_calendar_events(
+            service, "study-calendar", range_start, range_end
+        )
+
+        self.assertEqual(len(events), 2)
+        self.assertEqual(events[0]["title"], "COSC 329 class")
+        self.assertEqual(events[0]["start"].utcoffset().total_seconds(), -28800)
+        self.assertFalse(events[0]["all_day"])
+        self.assertEqual(events[1]["start"], date(2026, 12, 10))
+        self.assertEqual(events[1]["end"], date(2026, 12, 11))
+        self.assertTrue(events[1]["all_day"])
+        self.assertEqual(
+            [call.kwargs["pageToken"] for call in list_request.call_args_list],
+            [None, "page-2"],
         )
 
 

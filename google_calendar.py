@@ -1,3 +1,4 @@
+from datetime import date, datetime
 from pathlib import Path
 
 from google.auth.exceptions import RefreshError
@@ -15,6 +16,10 @@ CALENDAR_SCOPES = (
 
 
 class CalendarAuthenticationError(RuntimeError):
+    pass
+
+
+class CalendarSelectionError(ValueError):
     pass
 
 
@@ -79,3 +84,96 @@ def build_google_calendar_service(
     return build(
         "calendar", "v3", credentials=credentials, cache_discovery=False
     )
+
+
+def list_calendars(service):
+    """Return the account calendars with selection safety information."""
+    calendars = []
+    page_token = None
+
+    while True:
+        response = service.calendarList().list(pageToken=page_token).execute()
+        for item in response.get("items", []):
+            calendars.append({
+                "id": item["id"],
+                "name": item.get("summary", "Untitled calendar"),
+                "primary": item.get("primary", False),
+                "writable": item.get("accessRole") in {"owner", "writer"},
+                "time_zone": item.get("timeZone"),
+            })
+        page_token = response.get("nextPageToken")
+        if not page_token:
+            return calendars
+
+
+def get_selectable_calendars(calendars):
+    """Keep writable secondary calendars available for planner events."""
+    return [
+        calendar for calendar in calendars
+        if calendar["writable"] and not calendar["primary"]
+    ]
+
+
+def select_calendar(calendars, calendar_id):
+    """Select a writable secondary calendar by its Google ID."""
+    selected = next(
+        (calendar for calendar in calendars if calendar["id"] == calendar_id),
+        None,
+    )
+    if selected is None:
+        raise CalendarSelectionError("The selected calendar was not found.")
+    if selected["primary"]:
+        raise CalendarSelectionError(
+            "Choose a separate calendar instead of your primary calendar."
+        )
+    if not selected["writable"]:
+        raise CalendarSelectionError("Choose a calendar you can edit.")
+    return selected
+
+
+def _parse_google_event(item):
+    start_data = item["start"]
+    end_data = item["end"]
+    all_day = "date" in start_data
+
+    if all_day:
+        start = date.fromisoformat(start_data["date"])
+        end = date.fromisoformat(end_data["date"])
+    else:
+        start = datetime.fromisoformat(
+            start_data["dateTime"].replace("Z", "+00:00")
+        )
+        end = datetime.fromisoformat(
+            end_data["dateTime"].replace("Z", "+00:00")
+        )
+
+    return {
+        "id": item["id"],
+        "title": item.get("summary", "Untitled event"),
+        "start": start,
+        "end": end,
+        "all_day": all_day,
+    }
+
+
+def read_calendar_events(service, calendar_id, range_start, range_end):
+    """Read every event page in the requested display range."""
+    events = []
+    page_token = None
+
+    while True:
+        response = service.events().list(
+            calendarId=calendar_id,
+            timeMin=range_start.isoformat(),
+            timeMax=range_end.isoformat(),
+            singleEvents=True,
+            orderBy="startTime",
+            showDeleted=False,
+            pageToken=page_token,
+        ).execute()
+        events.extend(
+            _parse_google_event(item) for item in response.get("items", [])
+        )
+        page_token = response.get("nextPageToken")
+        if not page_token:
+            return events
