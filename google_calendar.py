@@ -1,4 +1,5 @@
 from datetime import date, datetime, timedelta
+from hashlib import sha256
 from pathlib import Path
 
 from google.auth.exceptions import RefreshError
@@ -6,6 +7,7 @@ from google.auth.transport.requests import Request
 from google.oauth2.credentials import Credentials
 from google_auth_oauthlib.flow import InstalledAppFlow
 from googleapiclient.discovery import build
+from googleapiclient.errors import HttpError
 
 
 # Allow event changes and read the calendar list used for calendar selection.
@@ -198,7 +200,9 @@ def create_study_event(
 
     end = start + timedelta(minutes=proposal["duration_minutes"])
     exam_time = exam["time"].strftime("%I:%M %p").lstrip("0")
+    event_id = get_study_event_id(calendar, proposal, exam, start)
     event_body = {
+        "id": event_id,
         "summary": f"{proposal['action']} for {proposal['exam_title']}",
         "description": (
             "Bayesian Study Planner recommendation.\n"
@@ -212,22 +216,55 @@ def create_study_event(
             "private": {
                 "source": "bayesian-study-planner",
                 "examTitle": exam["title"],
+                "proposalKey": event_id,
             }
         },
     }
-    saved = service.events().insert(
-        calendarId=calendar["id"], body=event_body
-    ).execute()
+    try:
+        saved = service.events().insert(
+            calendarId=calendar["id"], body=event_body
+        ).execute()
+        status = "saved"
+    except HttpError as error:
+        if error.resp.status != 409:
+            raise
+        saved = service.events().get(
+            calendarId=calendar["id"], eventId=event_id
+        ).execute()
+        private_data = saved.get("extendedProperties", {}).get("private", {})
+        if private_data.get("proposalKey") != event_id:
+            raise CalendarEventError(
+                "The existing Google event does not match this proposal."
+            ) from error
+        status = "already_saved"
+
     if not saved.get("id"):
         raise CalendarEventError(
             "Google Calendar did not confirm that the event was created."
         )
 
     return {
-        "status": "saved",
+        "status": status,
         "event_id": saved["id"],
         "html_link": saved.get("htmlLink"),
         "calendar_id": calendar["id"],
+        "exam_title": exam["title"],
+        "proposal_key": event_id,
         "start": start,
         "end": end,
     }
+
+
+def get_study_event_id(calendar, proposal, exam, start):
+    """Build the same Google event ID for every retry of one proposal."""
+    values = (
+        calendar["id"],
+        exam["title"],
+        exam["date"].isoformat(),
+        exam["time"].isoformat(),
+        proposal["action"],
+        str(proposal["duration_minutes"]),
+        start.isoformat(),
+    )
+    digest = sha256("|".join(values).encode("utf-8")).hexdigest()
+    return f"bsp{digest[:40]}"

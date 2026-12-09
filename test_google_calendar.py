@@ -6,6 +6,7 @@ from unittest.mock import Mock, patch
 from zoneinfo import ZoneInfo
 
 from google.auth.exceptions import RefreshError
+from googleapiclient.errors import HttpError
 
 from google_calendar import (
     CALENDAR_SCOPES,
@@ -16,6 +17,7 @@ from google_calendar import (
     build_google_calendar_service,
     create_study_event,
     get_selectable_calendars,
+    get_study_event_id,
     list_calendars,
     read_calendar_events,
     select_calendar,
@@ -204,8 +206,11 @@ class TestGoogleCalendarEventCreation(unittest.TestCase):
 
     def test_creates_event_and_returns_confirmed_identifier(self):
         insert = self.service.events.return_value.insert
+        event_id = get_study_event_id(
+            self.calendar, self.proposal, self.exam, self.start
+        )
         insert.return_value.execute.return_value = {
-            "id": "event-123",
+            "id": event_id,
             "htmlLink": "https://calendar.google.com/event-123",
         }
 
@@ -219,13 +224,16 @@ class TestGoogleCalendarEventCreation(unittest.TestCase):
         )
 
         self.assertEqual(saved["status"], "saved")
-        self.assertEqual(saved["event_id"], "event-123")
+        self.assertEqual(saved["event_id"], event_id)
+        self.assertEqual(saved["proposal_key"], event_id)
+        self.assertEqual(saved["exam_title"], "COSC 329 final")
         self.assertEqual(saved["calendar_id"], "study-calendar")
         self.assertEqual(saved["end"], datetime(
             2026, 12, 9, 16, 0,
             tzinfo=ZoneInfo("America/Vancouver"),
         ))
         event_body = insert.call_args.kwargs["body"]
+        self.assertEqual(event_body["id"], event_id)
         self.assertEqual(
             event_body["summary"], "Light review for COSC 329 final"
         )
@@ -242,6 +250,58 @@ class TestGoogleCalendarEventCreation(unittest.TestCase):
             event_body["extendedProperties"]["private"]["source"],
             "bayesian-study-planner",
         )
+        self.assertEqual(
+            event_body["extendedProperties"]["private"]["proposalKey"],
+            event_id,
+        )
+
+    def test_repeated_save_returns_the_existing_event(self):
+        event_id = get_study_event_id(
+            self.calendar, self.proposal, self.exam, self.start
+        )
+        response = Mock(status=409, reason="Conflict")
+        conflict = HttpError(response, b'{"error": {"message": "exists"}}')
+        self.service.events.return_value.insert.return_value.execute.side_effect = conflict
+        self.service.events.return_value.get.return_value.execute.return_value = {
+            "id": event_id,
+            "htmlLink": "https://calendar.google.com/existing",
+            "extendedProperties": {
+                "private": {"proposalKey": event_id}
+            },
+        }
+
+        saved = create_study_event(
+            self.service,
+            self.calendar,
+            self.proposal,
+            self.exam,
+            self.start,
+            "America/Vancouver",
+        )
+
+        self.assertEqual(saved["status"], "already_saved")
+        self.assertEqual(saved["event_id"], event_id)
+        self.service.events.return_value.get.assert_called_once_with(
+            calendarId="study-calendar", eventId=event_id
+        )
+
+    def test_deterministic_identifier_changes_with_the_session(self):
+        first = get_study_event_id(
+            self.calendar, self.proposal, self.exam, self.start
+        )
+        same = get_study_event_id(
+            self.calendar, self.proposal, self.exam, self.start
+        )
+        later = get_study_event_id(
+            self.calendar,
+            self.proposal,
+            self.exam,
+            self.start.replace(hour=16),
+        )
+
+        self.assertEqual(first, same)
+        self.assertNotEqual(first, later)
+        self.assertRegex(first, r"^[a-v0-9]{43}$")
 
     def test_requires_api_confirmation(self):
         execute = self.service.events.return_value.insert.return_value.execute
