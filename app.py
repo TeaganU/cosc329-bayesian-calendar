@@ -283,7 +283,9 @@ def render_exam_form():
         exam = None
         error_message = str(error)
     saved_inputs = None if saved is None else {
-        key: saved[key] for key in ["title", "date", "time", "student_evidence"]
+        key: saved[key] for key in [
+            "title", "date", "time", "time_zone", "student_evidence"
+        ]
     }
     dirty = exam is None or exam != saved_inputs
     if dirty:

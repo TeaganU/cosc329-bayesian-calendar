@@ -30,6 +30,7 @@ class TestApp(unittest.TestCase):
         self.assertEqual(exam["title"], "COSC 329")
         self.assertEqual(exam["date"], date.today() + timedelta(days=4))
         self.assertEqual(exam["time"], time(14))
+        self.assertEqual(exam["time_zone"], "America/Vancouver")
         self.assertEqual(self.app.session_state["active_tab"], "Recommendation")
 
     def test_reject_blank_title(self):
