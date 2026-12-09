@@ -1,4 +1,4 @@
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 
 from google.auth.exceptions import RefreshError
@@ -20,6 +20,10 @@ class CalendarAuthenticationError(RuntimeError):
 
 
 class CalendarSelectionError(ValueError):
+    pass
+
+
+class CalendarEventError(RuntimeError):
     pass
 
 
@@ -177,3 +181,53 @@ def read_calendar_events(service, calendar_id, range_start, range_end):
         page_token = response.get("nextPageToken")
         if not page_token:
             return events
+
+
+def create_study_event(
+    service, calendar, proposal, exam, start, time_zone
+):
+    """Save an approved proposal and return the confirmed Google event."""
+    if calendar["primary"] or not calendar["writable"]:
+        raise CalendarSelectionError(
+            "Study events require a writable secondary calendar."
+        )
+    if proposal is None or proposal.get("status") != "unsaved":
+        raise CalendarEventError("Only an unsaved study proposal can be saved.")
+    if start.tzinfo is None or start.utcoffset() is None:
+        raise CalendarEventError("The study-session start must include a timezone.")
+
+    end = start + timedelta(minutes=proposal["duration_minutes"])
+    exam_time = exam["time"].strftime("%I:%M %p").lstrip("0")
+    event_body = {
+        "summary": f"{proposal['action']} for {proposal['exam_title']}",
+        "description": (
+            "Bayesian Study Planner recommendation.\n"
+            f"Exam: {exam['title']}\n"
+            f"Exam date: {exam['date'].isoformat()} at {exam_time}\n"
+            f"Study action: {proposal['action']}"
+        ),
+        "start": {"dateTime": start.isoformat(), "timeZone": time_zone},
+        "end": {"dateTime": end.isoformat(), "timeZone": time_zone},
+        "extendedProperties": {
+            "private": {
+                "source": "bayesian-study-planner",
+                "examTitle": exam["title"],
+            }
+        },
+    }
+    saved = service.events().insert(
+        calendarId=calendar["id"], body=event_body
+    ).execute()
+    if not saved.get("id"):
+        raise CalendarEventError(
+            "Google Calendar did not confirm that the event was created."
+        )
+
+    return {
+        "status": "saved",
+        "event_id": saved["id"],
+        "html_link": saved.get("htmlLink"),
+        "calendar_id": calendar["id"],
+        "start": start,
+        "end": end,
+    }

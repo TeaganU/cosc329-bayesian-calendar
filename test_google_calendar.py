@@ -1,17 +1,20 @@
 import tempfile
 import unittest
-from datetime import date, datetime, timezone
+from datetime import date, datetime, time, timezone
 from pathlib import Path
 from unittest.mock import Mock, patch
+from zoneinfo import ZoneInfo
 
 from google.auth.exceptions import RefreshError
 
 from google_calendar import (
     CALENDAR_SCOPES,
     CalendarAuthenticationError,
+    CalendarEventError,
     CalendarSelectionError,
     authenticate_google_calendar,
     build_google_calendar_service,
+    create_study_event,
     get_selectable_calendars,
     list_calendars,
     read_calendar_events,
@@ -171,6 +174,113 @@ class TestGoogleCalendarReading(unittest.TestCase):
             [call.kwargs["pageToken"] for call in list_request.call_args_list],
             [None, "page-2"],
         )
+
+
+class TestGoogleCalendarEventCreation(unittest.TestCase):
+    def setUp(self):
+        self.service = Mock()
+        self.calendar = {
+            "id": "study-calendar",
+            "name": "Bayesian Study Planner",
+            "primary": False,
+            "writable": True,
+        }
+        self.proposal = {
+            "status": "unsaved",
+            "exam_title": "COSC 329 final",
+            "date": date(2026, 12, 9),
+            "action": "Light review",
+            "duration_minutes": 60,
+        }
+        self.exam = {
+            "title": "COSC 329 final",
+            "date": date(2026, 12, 13),
+            "time": time(14),
+        }
+        self.start = datetime(
+            2026, 12, 9, 15, 0,
+            tzinfo=ZoneInfo("America/Vancouver"),
+        )
+
+    def test_creates_event_and_returns_confirmed_identifier(self):
+        insert = self.service.events.return_value.insert
+        insert.return_value.execute.return_value = {
+            "id": "event-123",
+            "htmlLink": "https://calendar.google.com/event-123",
+        }
+
+        saved = create_study_event(
+            self.service,
+            self.calendar,
+            self.proposal,
+            self.exam,
+            self.start,
+            "America/Vancouver",
+        )
+
+        self.assertEqual(saved["status"], "saved")
+        self.assertEqual(saved["event_id"], "event-123")
+        self.assertEqual(saved["calendar_id"], "study-calendar")
+        self.assertEqual(saved["end"], datetime(
+            2026, 12, 9, 16, 0,
+            tzinfo=ZoneInfo("America/Vancouver"),
+        ))
+        event_body = insert.call_args.kwargs["body"]
+        self.assertEqual(
+            event_body["summary"], "Light review for COSC 329 final"
+        )
+        self.assertEqual(event_body["start"], {
+            "dateTime": self.start.isoformat(),
+            "timeZone": "America/Vancouver",
+        })
+        self.assertEqual(event_body["end"], {
+            "dateTime": saved["end"].isoformat(),
+            "timeZone": "America/Vancouver",
+        })
+        self.assertIn("2026-12-13 at 2:00 PM", event_body["description"])
+        self.assertEqual(
+            event_body["extendedProperties"]["private"]["source"],
+            "bayesian-study-planner",
+        )
+
+    def test_requires_api_confirmation(self):
+        execute = self.service.events.return_value.insert.return_value.execute
+        execute.return_value = {}
+
+        with self.assertRaisesRegex(CalendarEventError, "did not confirm"):
+            create_study_event(
+                self.service,
+                self.calendar,
+                self.proposal,
+                self.exam,
+                self.start,
+                "America/Vancouver",
+            )
+
+    def test_rejects_primary_calendar_and_naive_time(self):
+        primary = {**self.calendar, "primary": True}
+        with self.assertRaisesRegex(CalendarSelectionError, "secondary"):
+            create_study_event(
+                self.service,
+                primary,
+                self.proposal,
+                self.exam,
+                self.start,
+                "America/Vancouver",
+            )
+
+        with self.assertRaisesRegex(CalendarEventError, "timezone"):
+            create_study_event(
+                self.service,
+                self.calendar,
+                self.proposal,
+                self.exam,
+                self.start.replace(tzinfo=None),
+                "America/Vancouver",
+            )
+
+
+class TestGoogleCalendarSelectionAndEventReading(unittest.TestCase):
     def test_selection_rejects_primary_and_read_only_calendars(self):
         calendars = [
             {"id": "primary", "primary": True, "writable": True},
