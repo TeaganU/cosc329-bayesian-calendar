@@ -318,6 +318,46 @@ class TestApp(unittest.TestCase):
         self.assertAlmostEqual(probabilities["Probability"].astype(float).sum(), 1, places=3)
 
     def test_google_calendar_save_writes_once_across_ui_reruns(self):
+        service, created_events = self.create_mock_calendar_service()
+        events_api = service.events.return_value
+        app = self.create_connected_calendar_app(service)
+        self.save_exam_in_app(app)
+        app.button(key="recommend").click().run()
+        self.set_future_study_time(app)
+
+        app.button(key="save_google_event").click().run()
+
+        self.assertFalse(app.exception)
+        self.assertEqual(events_api.insert.call_count, 1)
+        saved = app.session_state["exams"][0]["calendar_event"]
+        self.assertEqual(saved["event_id"], created_events[0]["id"])
+        app.run()
+        self.assertEqual(events_api.insert.call_count, 1)
+
+    def test_complete_workflow_updates_the_same_google_event(self):
+        service, created_events = self.create_mock_calendar_service()
+        events_api = service.events.return_value
+        app = self.create_connected_calendar_app(service)
+        self.save_exam_in_app(app)
+        app.button(key="recommend").click().run()
+        first_time = self.set_future_study_time(app, hours=2)
+        app.button(key="save_google_event").click().run()
+        event_id = app.session_state["exams"][0]["calendar_event"]["event_id"]
+
+        second_time = self.set_future_study_time(app, hours=3)
+        app.button(key="save_google_event").click().run()
+
+        self.assertFalse(app.exception)
+        self.assertEqual(events_api.insert.call_count, 1)
+        self.assertEqual(events_api.update.call_count, 1)
+        self.assertNotEqual(first_time, second_time)
+        self.assertEqual(created_events[0]["id"], event_id)
+        self.assertEqual(
+            app.session_state["exams"][0]["calendar_event"]["event_id"],
+            event_id,
+        )
+
+    def create_mock_calendar_service(self):
         service = Mock()
         created_events = []
         events_api = service.events.return_value
@@ -334,20 +374,26 @@ class TestApp(unittest.TestCase):
             created_events.append(saved)
             return request
 
+        def get_event(calendarId, eventId):
+            request = Mock()
+            request.execute.return_value = next(
+                event for event in created_events if event["id"] == eventId
+            )
+            return request
+
+        def update_event(calendarId, eventId, body):
+            request = Mock()
+            saved = body | {
+                "htmlLink": "https://calendar.google.com/saved-event"
+            }
+            created_events[0] = saved
+            request.execute.return_value = saved
+            return request
+
         events_api.insert.side_effect = insert_event
-        app = self.create_connected_calendar_app(service)
-        self.save_exam_in_app(app)
-        app.button(key="recommend").click().run()
-        self.set_future_study_time(app)
-
-        app.button(key="save_google_event").click().run()
-
-        self.assertFalse(app.exception)
-        self.assertEqual(events_api.insert.call_count, 1)
-        saved = app.session_state["exams"][0]["calendar_event"]
-        self.assertEqual(saved["event_id"], created_events[0]["id"])
-        app.run()
-        self.assertEqual(events_api.insert.call_count, 1)
+        events_api.get.side_effect = get_event
+        events_api.update.side_effect = update_event
+        return service, created_events
 
     def create_connected_calendar_app(self, service):
         app = AppTest.from_file(
@@ -374,12 +420,12 @@ class TestApp(unittest.TestCase):
         app.radio(key="utility_answer").set_value("not_sure")
         app.button(key="save_exam").click().run()
 
-    def set_future_study_time(self, app):
+    def set_future_study_time(self, app, hours=2):
         now = datetime.now(ZoneInfo("America/Vancouver"))
-        future = now + timedelta(hours=2)
-        app.time_input(key="study_start_time").set_value(
-            future.time().replace(second=0, microsecond=0)
-        ).run()
+        future = now + timedelta(hours=hours)
+        selected_time = future.time().replace(second=0, microsecond=0)
+        app.time_input(key="study_start_time").set_value(selected_time).run()
+        return selected_time
 
 
 if __name__ == "__main__":
