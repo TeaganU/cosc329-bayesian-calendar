@@ -4,7 +4,13 @@ from unittest.mock import Mock, patch
 from zoneinfo import ZoneInfo
 
 from calendar_plan import CalendarConflictError, create_calendar_proposal
-from calendar_workflow import update_saved_session
+from calendar_workflow import (
+    CalendarWorkflowError,
+    save_new_session,
+    update_and_refresh_session,
+    update_saved_session,
+)
+from googleapiclient.errors import HttpError
 
 
 class TestCalendarWorkflow(unittest.TestCase):
@@ -23,6 +29,11 @@ class TestCalendarWorkflow(unittest.TestCase):
         self.saved_event = {
             "event_id": "bsp12345", "calendar_id": "study-calendar"
         }
+        self.calendar = {
+            "id": "study-calendar", "primary": False, "writable": True
+        }
+        self.range_start = datetime(2026, 12, 8, tzinfo=self.zone)
+        self.range_end = datetime(2026, 12, 15, tzinfo=self.zone)
 
     @patch("calendar_workflow.update_study_event")
     def test_rechecks_timing_and_availability_before_update(self, update):
@@ -55,6 +66,72 @@ class TestCalendarWorkflow(unittest.TestCase):
                 self.proposal, self.exam, events, self.now
             )
         update.assert_not_called()
+
+    @patch("calendar_workflow.create_study_event")
+    @patch("calendar_workflow.read_calendar_events")
+    def test_successful_save_refreshes_events(self, read_events, create_event):
+        existing = []
+        refreshed = [{"id": "bsp12345", "title": "Light review"}]
+        read_events.side_effect = [existing, refreshed]
+        create_event.return_value = self.saved_event
+
+        saved, calendar_events = save_new_session(
+            Mock(), self.calendar, self.proposal, self.exam,
+            self.range_start, self.range_end, self.now
+        )
+
+        self.assertEqual(saved, self.saved_event)
+        self.assertEqual(calendar_events, refreshed)
+        self.assertEqual(read_events.call_count, 2)
+
+    @patch("calendar_workflow.create_study_event")
+    @patch("calendar_workflow.read_calendar_events")
+    def test_permission_error_preserves_proposal_for_retry(
+        self, read_events, create_event
+    ):
+        original = self.proposal.copy()
+        read_events.return_value = []
+        response = Mock(status=403, reason="Forbidden")
+        create_event.side_effect = HttpError(
+            response, b'{"error": {"message": "forbidden"}}'
+        )
+
+        with self.assertRaisesRegex(CalendarWorkflowError, "permission"):
+            save_new_session(
+                Mock(), self.calendar, self.proposal, self.exam,
+                self.range_start, self.range_end, self.now
+            )
+
+        self.assertEqual(self.proposal, original)
+
+    @patch("calendar_workflow.read_calendar_events")
+    def test_connection_error_has_recovery_message(self, read_events):
+        read_events.side_effect = OSError("offline")
+
+        with self.assertRaisesRegex(
+            CalendarWorkflowError, "Check your connection and retry"
+        ):
+            save_new_session(
+                Mock(), self.calendar, self.proposal, self.exam,
+                self.range_start, self.range_end, self.now
+            )
+
+    @patch("calendar_workflow.update_saved_session")
+    @patch("calendar_workflow.read_calendar_events")
+    def test_successful_edit_refreshes_events(self, read_events, update):
+        current = [{"id": "bsp12345", "title": "Old time"}]
+        refreshed = [{"id": "bsp12345", "title": "New time"}]
+        read_events.side_effect = [current, refreshed]
+        update.return_value = {"status": "updated", "event_id": "bsp12345"}
+
+        saved, calendar_events = update_and_refresh_session(
+            Mock(), self.calendar, self.saved_event, self.proposal, self.exam,
+            self.range_start, self.range_end, self.now
+        )
+
+        self.assertEqual(saved["status"], "updated")
+        self.assertEqual(calendar_events, refreshed)
+        self.assertEqual(read_events.call_count, 2)
 
 
 if __name__ == "__main__":

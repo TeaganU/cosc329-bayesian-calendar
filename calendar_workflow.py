@@ -2,7 +2,60 @@ from calendar_plan import (
     validate_calendar_availability,
     validate_proposal_timing,
 )
-from google_calendar import update_study_event
+from google.auth.exceptions import GoogleAuthError
+from googleapiclient.errors import HttpError
+
+from google_calendar import (
+    create_study_event,
+    read_calendar_events,
+    update_study_event,
+)
+
+
+class CalendarWorkflowError(RuntimeError):
+    pass
+
+
+def _raise_friendly_calendar_error(error):
+    if isinstance(error, HttpError):
+        status = error.resp.status
+        if status == 401:
+            message = "Google Calendar access expired. Connect your account again."
+        elif status == 403:
+            message = "Google denied permission for this calendar. Choose a writable calendar."
+        elif status == 404:
+            message = "The selected calendar event no longer exists. Refresh and try again."
+        elif status == 429 or status >= 500:
+            message = "Google Calendar is temporarily unavailable. Try again shortly."
+        else:
+            message = "Google Calendar could not complete the request."
+    elif isinstance(error, GoogleAuthError):
+        message = "Google Calendar could not verify the connection. Connect again."
+    else:
+        message = "Google Calendar could not be reached. Check your connection and retry."
+    raise CalendarWorkflowError(message) from error
+
+
+def save_new_session(
+    service, calendar, proposal, exam, range_start, range_end, now=None
+):
+    """Recheck, save, and refresh one new calendar session."""
+    try:
+        calendar_events = read_calendar_events(
+            service, calendar["id"], range_start, range_end
+        )
+        validate_proposal_timing(proposal, exam, now)
+        validate_calendar_availability(proposal, calendar_events)
+        saved_event = create_study_event(
+            service, calendar, proposal, exam,
+            proposal["start"], proposal["time_zone"]
+        )
+        refreshed_events = read_calendar_events(
+            service, calendar["id"], range_start, range_end
+        )
+    except (HttpError, GoogleAuthError, OSError) as error:
+        _raise_friendly_calendar_error(error)
+    return saved_event, refreshed_events
 
 
 def update_saved_session(
@@ -18,3 +71,24 @@ def update_saved_session(
     return update_study_event(
         service, calendar, saved_event, proposal, exam
     )
+
+
+def update_and_refresh_session(
+    service, calendar, saved_event, proposal, exam,
+    range_start, range_end, now=None
+):
+    """Read current data, update one session, and refresh the display data."""
+    try:
+        calendar_events = read_calendar_events(
+            service, calendar["id"], range_start, range_end
+        )
+        updated_event = update_saved_session(
+            service, calendar, saved_event, proposal, exam,
+            calendar_events, now
+        )
+        refreshed_events = read_calendar_events(
+            service, calendar["id"], range_start, range_end
+        )
+    except (HttpError, GoogleAuthError, OSError) as error:
+        _raise_friendly_calendar_error(error)
+    return updated_event, refreshed_events
