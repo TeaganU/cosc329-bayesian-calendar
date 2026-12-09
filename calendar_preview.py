@@ -5,7 +5,6 @@ from html import escape
 START_HOUR = 0
 END_HOUR = 24
 HOUR_HEIGHT = 48
-SIMULATED_STUDY_START = time(15)
 HEADER_HEIGHT = 58
 INITIAL_SCROLL_HOUR = 8
 
@@ -79,14 +78,12 @@ def build_calendar_events(exams, proposal, reference_date, include_samples=True)
             "kind": "exam"
         })
     if proposal is not None:
-        start = datetime.combine(proposal["date"], SIMULATED_STUDY_START)
-        end = start + timedelta(minutes=proposal["duration_minutes"])
         events.append({
             "date": proposal["date"],
-            "start": start.time(),
-            "end": end.time(),
+            "start": proposal["start"].time(),
+            "end": proposal["end"].time(),
             "title": proposal["action"],
-            "meta": f"Simulated · {proposal['duration_minutes']} min",
+            "meta": f"Selected · {proposal['duration_minutes']} min",
             "drag_key": (
                 f"{proposal['date']}|{proposal['exam_title']}|"
                 f"{proposal['action']}|{proposal['duration_minutes']}"
