@@ -6,6 +6,7 @@ from calendar_plan import (
     DEFAULT_STUDY_START,
     create_calendar_proposal,
     set_proposal_start,
+    validate_proposal_timing,
 )
 from calendar_preview import build_calendar_events, build_week_calendar_html
 from decision import ACTION_MINUTES, get_meu_action
@@ -385,6 +386,11 @@ def render_recommendation(exam, dirty):
             proposal, selected_start, exam["time_zone"]
         )
         st.session_state.calendar_proposal = proposal
+        try:
+            validate_proposal_timing(proposal, exam)
+            st.session_state.calendar_timing_error = None
+        except ValueError as error:
+            st.session_state.calendar_timing_error = str(error)
         st.caption("Status: Unsaved proposal")
         st.info(
             f"Preview: {proposal['duration_minutes']} minutes of {action.lower()}. "
@@ -394,6 +400,8 @@ def render_recommendation(exam, dirty):
             f"Selected time: {proposal['start']:%I:%M %p} to "
             f"{proposal['end']:%I:%M %p} ({proposal['time_zone']})."
         )
+        if st.session_state.calendar_timing_error:
+            st.error(st.session_state.calendar_timing_error)
     show_samples = st.toggle(
         "Show sample calendar events", value=True, key="show_sample_calendar",
         help="Uses demonstration data only. It does not read or change Google Calendar."
