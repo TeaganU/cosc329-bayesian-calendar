@@ -15,6 +15,7 @@ from calendar_plan import (
 from calendar_preview import build_calendar_events, build_week_calendar_html
 from calendar_workflow import (
     CalendarWorkflowError,
+    save_exam_to_calendar,
     save_new_session,
     update_and_refresh_session,
 )
@@ -328,6 +329,8 @@ def render_exam_form():
                 st.session_state.pending_selection = len(st.session_state.exams)
                 st.session_state.exams.append(exam)
             else:
+                if saved.get("exam_calendar_event"):
+                    exam["exam_calendar_event"] = saved["exam_calendar_event"]
                 if saved.get("calendar_event"):
                     exam["calendar_event"] = saved["calendar_event"]
                 st.session_state.exams[selected] = exam
@@ -405,6 +408,49 @@ def render_google_calendar(exam, proposal, reference_date):
 
     if "calendar_success" in st.session_state:
         st.success(st.session_state.pop("calendar_success"))
+
+    saved_exam_event = exam.get("exam_calendar_event")
+    exam_wrong_calendar = (
+        saved_exam_event is not None
+        and saved_exam_event["calendar_id"] != calendar["id"]
+    )
+    if saved_exam_event:
+        st.caption(f"Exam event ID: {saved_exam_event['event_id']}")
+        if saved_exam_event.get("html_link"):
+            st.link_button(
+                "Open exam event", saved_exam_event["html_link"]
+            )
+    if exam_wrong_calendar:
+        st.warning(
+            "This exam is saved in another calendar. Select that calendar "
+            "before updating it."
+        )
+    exam_button_label = (
+        "Update exam in Google Calendar"
+        if saved_exam_event else "Add exam to Google Calendar"
+    )
+    if st.button(
+        exam_button_label, key="save_google_exam", disabled=exam_wrong_calendar
+    ):
+        try:
+            saved_exam_event, calendar_events = save_exam_to_calendar(
+                service, calendar, exam, saved_exam_event,
+                range_start, range_end
+            )
+            exam["exam_calendar_event"] = saved_exam_event
+            st.session_state.google_calendar_events = calendar_events
+            action = (
+                "updated"
+                if saved_exam_event["status"] == "updated"
+                else "added"
+            )
+            st.session_state.calendar_success = (
+                f"Exam {action} in Google Calendar."
+            )
+            st.rerun()
+        except (CalendarWorkflowError, ValueError) as error:
+            st.error(str(error))
+
     saved_event = exam.get("calendar_event")
     if saved_event:
         st.caption(f"Saved Google event ID: {saved_event['event_id']}")

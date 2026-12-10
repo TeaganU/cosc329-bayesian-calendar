@@ -15,12 +15,15 @@ from google_calendar import (
     CalendarSelectionError,
     authenticate_google_calendar,
     build_google_calendar_service,
+    create_exam_event,
     create_study_event,
+    get_exam_event_id,
     get_selectable_calendars,
     get_study_event_id,
     list_calendars,
     read_calendar_events,
     select_calendar,
+    update_exam_event,
     update_study_event,
 )
 
@@ -199,6 +202,7 @@ class TestGoogleCalendarEventCreation(unittest.TestCase):
             "title": "COSC 329 final",
             "date": date(2026, 12, 13),
             "time": time(14),
+            "time_zone": "America/Vancouver",
         }
         self.start = datetime(
             2026, 12, 9, 15, 0,
@@ -340,6 +344,85 @@ class TestGoogleCalendarEventCreation(unittest.TestCase):
                 "America/Vancouver",
             )
 
+
+class TestGoogleCalendarExamEvents(unittest.TestCase):
+    def setUp(self):
+        self.service = Mock()
+        self.calendar = {
+            "id": "study-calendar",
+            "name": "Bayesian Study Planner",
+            "primary": False,
+            "writable": True,
+        }
+        self.exam = {
+            "title": "COSC 329 final",
+            "date": date(2026, 12, 13),
+            "time": time(14),
+            "time_zone": "America/Vancouver",
+        }
+
+    def test_creates_a_two_hour_exam_event(self):
+        event_id = get_exam_event_id(self.calendar, self.exam)
+        self.service.events.return_value.insert.return_value.execute.return_value = {
+            "id": event_id,
+            "htmlLink": "https://calendar.google.com/exam",
+        }
+
+        saved = create_exam_event(self.service, self.calendar, self.exam)
+
+        self.assertEqual(saved["status"], "saved")
+        self.assertEqual(saved["event_id"], event_id)
+        self.assertEqual(saved["start"].hour, 14)
+        self.assertEqual(saved["end"].hour, 16)
+        body = self.service.events.return_value.insert.call_args.kwargs["body"]
+        self.assertEqual(body["summary"], "COSC 329 final")
+        self.assertEqual(
+            body["extendedProperties"]["private"]["eventType"], "exam"
+        )
+
+    def test_repeated_exam_save_reuses_the_existing_event(self):
+        event_id = get_exam_event_id(self.calendar, self.exam)
+        response = Mock(status=409, reason="Conflict")
+        self.service.events.return_value.insert.return_value.execute.side_effect = (
+            HttpError(response, b'{"error": {"message": "exists"}}')
+        )
+        self.service.events.return_value.get.return_value.execute.return_value = {
+            "id": event_id,
+            "extendedProperties": {"private": {
+                "source": "bayesian-study-planner",
+                "examKey": event_id,
+            }},
+        }
+
+        saved = create_exam_event(self.service, self.calendar, self.exam)
+
+        self.assertEqual(saved["status"], "already_saved")
+        self.assertEqual(saved["event_id"], event_id)
+
+    def test_updates_only_the_verified_exam_event(self):
+        event_id = get_exam_event_id(self.calendar, self.exam)
+        saved_event = {
+            "event_id": event_id, "calendar_id": "study-calendar"
+        }
+        self.service.events.return_value.get.return_value.execute.return_value = {
+            "id": event_id,
+            "extendedProperties": {"private": {
+                "source": "bayesian-study-planner",
+                "examKey": event_id,
+            }},
+        }
+        self.service.events.return_value.update.return_value.execute.return_value = {
+            "id": event_id,
+        }
+        changed_exam = {**self.exam, "time": time(15)}
+
+        updated = update_exam_event(
+            self.service, self.calendar, saved_event, changed_exam
+        )
+
+        self.assertEqual(updated["status"], "updated")
+        body = self.service.events.return_value.update.call_args.kwargs["body"]
+        self.assertIn("T15:00:00", body["start"]["dateTime"])
 
 class TestGoogleCalendarSelectionAndEventReading(unittest.TestCase):
     def test_selection_rejects_primary_and_read_only_calendars(self):

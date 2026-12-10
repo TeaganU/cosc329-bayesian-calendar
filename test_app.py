@@ -334,6 +334,22 @@ class TestApp(unittest.TestCase):
         app.run()
         self.assertEqual(events_api.insert.call_count, 1)
 
+    def test_google_calendar_exam_save_writes_once_across_ui_reruns(self):
+        service, created_events = self.create_mock_calendar_service()
+        events_api = service.events.return_value
+        app = self.create_connected_calendar_app(service)
+        self.save_exam_in_app(app)
+        app.button(key="recommend").click().run()
+
+        app.button(key="save_google_exam").click().run()
+
+        self.assertFalse(app.exception)
+        self.assertEqual(events_api.insert.call_count, 1)
+        saved = app.session_state["exams"][0]["exam_calendar_event"]
+        self.assertEqual(saved["event_id"], created_events[0]["id"])
+        app.run()
+        self.assertEqual(events_api.insert.call_count, 1)
+
     def test_complete_workflow_updates_the_same_google_event(self):
         service, created_events = self.create_mock_calendar_service()
         events_api = service.events.return_value
@@ -386,7 +402,11 @@ class TestApp(unittest.TestCase):
             saved = body | {
                 "htmlLink": "https://calendar.google.com/saved-event"
             }
-            created_events[0] = saved
+            index = next(
+                index for index, event in enumerate(created_events)
+                if event["id"] == eventId
+            )
+            created_events[index] = saved
             request.execute.return_value = saved
             return request
 
