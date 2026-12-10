@@ -71,8 +71,9 @@ class TestCalendarPreview(unittest.TestCase):
         self.assertIn("3–5 PM", calendar)
         self.assertNotIn("Simulated 3–5 PM", calendar)
         self.assertIn('data-draggable="true"', calendar)
+        self.assertIn("plannerSelectStart", calendar)
         self.assertIn("pointerdown", calendar)
-        self.assertIn("sessionStorage", calendar)
+        self.assertNotIn("sessionStorage", calendar)
 
     def test_overlapping_events_use_separate_lanes(self):
         events = [

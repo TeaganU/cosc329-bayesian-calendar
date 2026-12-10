@@ -12,6 +12,7 @@ from calendar_plan import (
     set_proposal_start,
     validate_proposal_timing,
 )
+from calendar_component import render_week_calendar
 from calendar_preview import build_calendar_events, build_week_calendar_html
 from calendar_workflow import (
     CalendarWorkflowError,
@@ -598,9 +599,8 @@ def render_recommendation(exam, dirty):
         )
     if st.session_state.calendar_proposal is not None:
         st.caption(
-            "Use the start-time field above to choose the saved time. You can also "
-            "drag the block to compare another time visually; dragging does not "
-            "change the selected value."
+            "Use the start-time field or drag the study block vertically. Both "
+            "change the time that will be saved to Google Calendar."
         )
     google_events = render_google_calendar(
         exam, st.session_state.calendar_proposal, today
@@ -612,11 +612,25 @@ def render_recommendation(exam, dirty):
     st.markdown(
         "**Week preview** · Sample · Google Calendar · Exam · Selected proposal"
     )
-    st.iframe(
-        build_week_calendar_html(calendar_events, today),
-        height=680,
-        alt="Simulated weekly calendar with hourly event blocks"
+    proposal = st.session_state.calendar_proposal
+    component_key = (
+        f"week-calendar-{proposal['date']}-{proposal['exam_title']}-"
+        f"{proposal['action']}-{proposal['duration_minutes']}"
+        if proposal else "week-calendar-static"
     )
+    dragged_minutes = render_week_calendar(
+        build_week_calendar_html(calendar_events, today), component_key
+    )
+    if proposal is not None and dragged_minutes is not None:
+        dragged_time = time(
+            int(dragged_minutes) // 60, int(dragged_minutes) % 60
+        )
+        if dragged_time != st.session_state.study_start_time:
+            st.session_state.study_start_time = dragged_time
+            st.session_state.calendar_proposal = set_proposal_start(
+                proposal, dragged_time, exam["time_zone"]
+            )
+            st.rerun()
 
 
 def get_most_likely(factor, variable):
