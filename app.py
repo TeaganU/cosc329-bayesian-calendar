@@ -1045,7 +1045,26 @@ def build_probability_chart(factor, variable, color):
     ]
     return {
         "data": {"values": values},
-        "mark": {"type": "bar", "cornerRadiusEnd": 4, "color": color},
+        "layer": [
+            {
+                "mark": {
+                    "type": "bar", "cornerRadiusEnd": 4,
+                    "color": color, "size": 22,
+                },
+            },
+            {
+                "mark": {
+                    "type": "text", "align": "left", "dx": 5,
+                    "color": "#475569", "fontSize": 12,
+                },
+                "encoding": {
+                    "text": {
+                        "field": "Probability", "type": "quantitative",
+                        "format": ".0%",
+                    },
+                },
+            },
+        ],
         "encoding": {
             "y": {
                 "field": "State", "type": "nominal",
@@ -1055,7 +1074,7 @@ def build_probability_chart(factor, variable, color):
             "x": {
                 "field": "Probability", "type": "quantitative",
                 "scale": {"domain": [0, 1]},
-                "axis": {"title": None, "format": ".0%"},
+                "axis": {"title": None, "format": ".0%", "tickCount": 5},
             },
             "tooltip": [
                 {"field": "State", "type": "nominal"},
@@ -1065,7 +1084,7 @@ def build_probability_chart(factor, variable, color):
                 },
             ],
         },
-        "height": 130,
+        "height": {"step": 34},
     }
 
 
@@ -1083,37 +1102,6 @@ def render_visual_summary(result):
         }
         for action, value in result["utilities"].items()
     ]
-    st.markdown("##### Expected utility")
-    st.vega_lite_chart({
-        "data": {"values": utility_rows},
-        "mark": {"type": "bar", "cornerRadiusEnd": 4},
-        "encoding": {
-            "y": {
-                "field": "Action", "type": "nominal",
-                "sort": list(result["utilities"]),
-                "axis": {"title": None},
-            },
-            "x": {
-                "field": "Expected utility", "type": "quantitative",
-                "axis": {"title": "Expected utility"},
-            },
-            "color": {
-                "condition": {
-                    "test": "datum.Selected === true", "value": "#0F766E"
-                },
-                "value": "#CBD5E1",
-            },
-            "tooltip": [
-                {"field": "Action", "type": "nominal"},
-                {
-                    "field": "Expected utility", "type": "quantitative",
-                    "format": ".3f",
-                },
-            ],
-        },
-        "height": 140,
-    }, width="stretch")
-
     belief = result["belief"]
     readiness = belief.marginalize(["CrammingRisk"], inplace=False)
     risk = belief.marginalize(["ExamReadiness"], inplace=False)
@@ -1121,7 +1109,54 @@ def render_visual_summary(result):
         readiness, "ExamReadiness"
     )
     risk_state, risk_probability = get_most_likely(risk, "CrammingRisk")
-    readiness_column, risk_column = st.columns(2)
+    utility_column, readiness_column, risk_column = st.columns([1.35, 1, 1])
+    with utility_column:
+        st.markdown("##### Expected utility")
+        st.vega_lite_chart({
+            "data": {"values": utility_rows},
+            "layer": [
+                {"mark": {"type": "bar", "cornerRadiusEnd": 4, "size": 22}},
+                {
+                    "mark": {
+                        "type": "text", "align": "left", "dx": 5,
+                        "fontSize": 12,
+                    },
+                    "encoding": {
+                        "text": {
+                            "field": "Expected utility", "type": "quantitative",
+                            "format": ".2f",
+                        },
+                        "color": {"value": "#475569"},
+                    },
+                },
+            ],
+            "encoding": {
+                "y": {
+                    "field": "Action", "type": "nominal",
+                    "sort": list(result["utilities"]),
+                    "axis": {"title": None},
+                },
+                "x": {
+                    "field": "Expected utility", "type": "quantitative",
+                    "axis": {"title": None, "tickCount": 5},
+                },
+                "color": {
+                    "condition": {
+                        "test": "datum.Selected === true", "value": "#0F766E"
+                    },
+                    "value": "#CBD5E1",
+                },
+                "tooltip": [
+                    {"field": "Action", "type": "nominal"},
+                    {
+                        "field": "Expected utility", "type": "quantitative",
+                        "format": ".3f",
+                    },
+                ],
+            },
+            "height": {"step": 34},
+        }, width="stretch")
+        st.caption(f"Selected: {result['action']}")
     with readiness_column:
         st.markdown("##### Exam readiness")
         st.vega_lite_chart(
@@ -1153,7 +1188,7 @@ def render_visual_summary(result):
     st.markdown("##### Estimated concept difficulty")
     st.vega_lite_chart({
         "data": {"values": difficulty_rows},
-        "mark": {"type": "bar"},
+        "mark": {"type": "bar", "size": 24},
         "encoding": {
             "y": {
                 "field": "Concept", "type": "nominal",
@@ -1163,7 +1198,7 @@ def render_visual_summary(result):
             "x": {
                 "field": "Probability", "type": "quantitative",
                 "stack": "normalize",
-                "axis": {"title": None, "format": ".0%"},
+                "axis": {"title": None, "format": ".0%", "tickCount": 5},
             },
             "color": {
                 "field": "Difficulty", "type": "nominal",
@@ -1183,7 +1218,7 @@ def render_visual_summary(result):
                 },
             ],
         },
-        "height": 130,
+        "height": {"step": 38},
     }, width="stretch")
 
 
