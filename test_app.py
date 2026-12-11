@@ -1,7 +1,7 @@
 import unittest
 from datetime import date, datetime, time, timedelta
 from pathlib import Path
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 from zoneinfo import ZoneInfo
 
 from streamlit.testing.v1 import AppTest
@@ -11,6 +11,13 @@ from exams import get_exam_evidence
 
 class TestApp(unittest.TestCase):
     def setUp(self):
+        self.calendar_now = datetime.combine(
+            date.today(), time(9), tzinfo=ZoneInfo("America/Vancouver")
+        )
+        datetime_patch = patch("calendar_plan.datetime", wraps=datetime)
+        calendar_datetime = datetime_patch.start()
+        calendar_datetime.now.return_value = self.calendar_now
+        self.addCleanup(datetime_patch.stop)
         self.app = AppTest.from_file(
             str(Path(__file__).with_name("app.py")), default_timeout=15
         ).run()
@@ -510,8 +517,7 @@ class TestApp(unittest.TestCase):
         app.button(key="save_exam").click().run()
 
     def set_future_study_time(self, app, hours=2):
-        now = datetime.now(ZoneInfo("America/Vancouver"))
-        future = now + timedelta(hours=hours)
+        future = self.calendar_now + timedelta(hours=hours)
         selected_time = future.time().replace(second=0, microsecond=0)
         app.time_input(key="study_start_time").set_value(selected_time).run()
         return selected_time
