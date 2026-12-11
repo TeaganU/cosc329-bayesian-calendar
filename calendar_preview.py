@@ -1,6 +1,8 @@
 from datetime import datetime, time, timedelta
 from html import escape
 
+from calendar_plan import get_exam_key, get_saved_session_for_date
+
 
 START_HOUR = 0
 END_HOUR = 24
@@ -72,7 +74,9 @@ def build_calendar_events(
 ):
     # Combine calendar events, saved exams, and the current proposal
     events = get_sample_events(reference_date) if include_samples else []
-    for event in google_events or []:
+    google_events = google_events or []
+    google_event_ids = {event["id"] for event in google_events}
+    for event in google_events:
         if event["all_day"]:
             event_date = event["start"]
             start = time.min
@@ -92,6 +96,9 @@ def build_calendar_events(
             "kind": "google",
         })
     for exam in exams:
+        saved_exam = exam.get("exam_calendar_event")
+        if saved_exam and saved_exam.get("event_id") in google_event_ids:
+            continue
         events.append({
             "date": exam["date"],
             "start": exam["time"],
@@ -99,7 +106,14 @@ def build_calendar_events(
             "title": f"{exam['title']} exam",
             "kind": "exam"
         })
-    if proposal is not None:
+    proposal_is_saved = any(
+        get_exam_key(exam) == proposal.get("exam_key")
+        and (
+            get_saved_session_for_date(exam, proposal["date"]) or {}
+        ).get("event_id") in google_event_ids
+        for exam in exams
+    ) if proposal is not None else False
+    if proposal is not None and not proposal_is_saved:
         events.append({
             "date": proposal["date"],
             "start": proposal["start"].time(),

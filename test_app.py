@@ -1,7 +1,7 @@
 import unittest
 from datetime import date, datetime, time, timedelta
 from pathlib import Path
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 from zoneinfo import ZoneInfo
 
 from streamlit.testing.v1 import AppTest
@@ -11,6 +11,13 @@ from exams import get_exam_evidence
 
 class TestApp(unittest.TestCase):
     def setUp(self):
+        self.calendar_now = datetime.combine(
+            date.today(), time(9), tzinfo=ZoneInfo("America/Vancouver")
+        )
+        datetime_patch = patch("calendar_plan.datetime", wraps=datetime)
+        calendar_datetime = datetime_patch.start()
+        calendar_datetime.now.return_value = self.calendar_now
+        self.addCleanup(datetime_patch.stop)
         self.app = AppTest.from_file(
             str(Path(__file__).with_name("app.py")), default_timeout=15
         ).run()
@@ -359,6 +366,9 @@ class TestApp(unittest.TestCase):
         self.assertEqual(events_api.insert.call_count, 1)
         saved = app.session_state["exams"][0]["calendar_event"]
         self.assertEqual(saved["event_id"], created_events[0]["id"])
+        self.assertIsNone(app.session_state["calendar_proposal"])
+        self.assertNotIn("study_start_time", [widget.key for widget in app.time_input])
+        self.assertNotIn("save_google_event", [widget.key for widget in app.button])
         self.assertEqual(app.session_state["calendar_component_revision"], 1)
         app.run()
         self.assertEqual(events_api.insert.call_count, 1)
@@ -380,29 +390,64 @@ class TestApp(unittest.TestCase):
         app.run()
         self.assertEqual(events_api.insert.call_count, 1)
 
-    def test_complete_workflow_updates_the_same_google_event(self):
+    def test_failed_calendar_refresh_can_return_to_connect_state(self):
+        service, _ = self.create_mock_calendar_service()
+        service.events.return_value.list.return_value.execute.side_effect = OSError(
+            "offline"
+        )
+        app = self.create_connected_calendar_app(service)
+        self.save_exam_in_app(app)
+        app.button(key="recommend").click().run()
+
+        app.button(key="reconnect_google_calendar").click().run()
+
+        self.assertFalse(app.exception)
+        self.assertIsNone(app.session_state["google_calendar_service"])
+        self.assertEqual(app.session_state["google_calendars"], [])
+        self.assertEqual(app.session_state["google_calendar_events"], [])
+        self.assertIn("connect_google_calendar", [button.key for button in app.button])
+
+    def test_saved_study_session_cannot_be_edited_in_the_planner(self):
         service, created_events = self.create_mock_calendar_service()
         events_api = service.events.return_value
         app = self.create_connected_calendar_app(service)
         self.save_exam_in_app(app)
         app.button(key="recommend").click().run()
-        first_time = self.set_future_study_time(app, hours=2)
+        self.set_future_study_time(app, hours=2)
         app.button(key="save_google_event").click().run()
         event_id = app.session_state["exams"][0]["calendar_event"]["event_id"]
 
-        second_time = self.set_future_study_time(app, hours=3)
-        app.button(key="save_google_event").click().run()
+        app.button(key="recommend").click().run()
 
         self.assertFalse(app.exception)
         self.assertEqual(events_api.insert.call_count, 1)
-        self.assertEqual(events_api.update.call_count, 1)
-        self.assertEqual(app.session_state["calendar_component_revision"], 2)
-        self.assertNotEqual(first_time, second_time)
+        self.assertEqual(events_api.update.call_count, 0)
+        self.assertEqual(app.session_state["calendar_component_revision"], 1)
+        self.assertIsNone(app.session_state["calendar_proposal"])
+        self.assertNotIn("study_start_time", [widget.key for widget in app.time_input])
+        self.assertNotIn("save_google_event", [widget.key for widget in app.button])
         self.assertEqual(created_events[0]["id"], event_id)
         self.assertEqual(
             app.session_state["exams"][0]["calendar_event"]["event_id"],
             event_id,
         )
+
+    def test_previous_day_session_does_not_block_a_new_proposal(self):
+        service, _ = self.create_mock_calendar_service()
+        app = self.create_connected_calendar_app(service)
+        self.save_exam_in_app(app)
+        app.button(key="recommend").click().run()
+        self.set_future_study_time(app, hours=2)
+        app.button(key="save_google_event").click().run()
+        saved_event = app.session_state["exams"][0]["calendar_event"]
+        saved_event["start"] -= timedelta(days=1)
+        saved_event["end"] -= timedelta(days=1)
+
+        app.button(key="recommend").click().run()
+
+        self.assertFalse(app.exception)
+        self.assertIsNotNone(app.session_state["calendar_proposal"])
+        self.assertIn("study_start_time", [widget.key for widget in app.time_input])
 
     def create_mock_calendar_service(self):
         service = Mock()
@@ -472,8 +517,7 @@ class TestApp(unittest.TestCase):
         app.button(key="save_exam").click().run()
 
     def set_future_study_time(self, app, hours=2):
-        now = datetime.now(ZoneInfo("America/Vancouver"))
-        future = now + timedelta(hours=hours)
+        future = self.calendar_now + timedelta(hours=hours)
         selected_time = future.time().replace(second=0, microsecond=0)
         app.time_input(key="study_start_time").set_value(selected_time).run()
         return selected_time

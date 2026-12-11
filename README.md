@@ -6,7 +6,7 @@ The goal of this project is to use a Bayesian network to estimate a student's un
 
 Rather than scheduling study time equally across all topics, the system will use probabilities and expected utility to determine which study actions would be most beneficial, while considering both exam performance and stress.
 
-## Planned Features
+## Features
 
 - Bayesian network to model a student's understanding of at least 3 concepts
 - Handcrafted conditional probability tables (CPTs)
@@ -24,28 +24,52 @@ Rather than scheduling study time equally across all topics, the system will use
 
 The Bayesian network and inference are implemented. The model has 10 variables, each with 3 states. A three-question knowledge check provides observable evidence about 3 hidden concept-difficulty variables. The model uses those difficulties, days remaining, and current stress to estimate exam readiness and cramming risk.
 
-Expected utility, action selection, exam-date handling, and the local Streamlit interface are also implemented. The system compares focused study, light review, and rest, then selects the action with the highest expected utility. Google Calendar integration is still to be implemented.
+Expected utility, action selection, exam-date handling, the local Streamlit interface, and Google Calendar integration are implemented. The system compares focused study, light review, and rest, then selects the action with the highest expected utility. It can read a writable secondary Google calendar, add the exam, check for scheduling conflicts, and save the selected study session.
 
 ## Setup and Running
 
-Tested with Python 3.13 and pgmpy 1.1.2. Run these commands from the project folder:
+Tested with Python 3.13 and pgmpy 1.1.2. Run these commands from the project folder on Windows:
 
 ```sh
-python -m pip install -r requirements.txt
-python demo.py
+npm run setup
+npm start
+```
+
+Open `http://127.0.0.1:8501` after the server starts. Google Calendar is optional, so the planner and simulated calendar can be used without credentials.
+
+To run the command-line scenarios or tests after setup:
+
+```sh
+.venv\Scripts\python.exe demo.py
+npm test
 ```
 
 The demo prints the input evidence, probabilities, expected utility of each action, and selected action for three students. Days remaining and current stress are kept at moderate and medium, so only concept difficulty changes. It does not create any calendar events.
+
+### Optional Google Calendar setup
+
+1. Enable the Google Calendar API in a Google Cloud project.
+2. Create an OAuth client with the Desktop app application type.
+3. Download the client file, rename it to `credentials.json`, and place it in the project folder.
+4. Create a separate secondary calendar for the planner. The primary calendar is never offered for planner changes.
+5. Start the website, request a recommendation, and select **Connect Google Calendar**.
+
+The first connection opens Google's sign-in and consent flow. Google creates `token.json` after approval. Both credential files are ignored by Git and must not be committed.
 
 ## Code Organization
 
 - `model.py`: Defines the network and CPTs, validates the model, and runs inference.
 - `decision.py`: Defines the actions and utility values, calculates expected utilities, and selects the best action.
 - `demo.py`: Defines the student scenarios and displays their results.
+- `app.py`: Provides the Streamlit website and connects the model, decisions, and calendar workflow.
+- `calendar_plan.py`: Builds study proposals and validates timing and conflicts.
+- `calendar_preview.py`: Builds the simulated weekly calendar display.
+- `google_calendar.py`: Handles Google authentication, calendar reading, and event creation.
+- `calendar_workflow.py`: Coordinates safe saves, refreshes, retries, and user-facing errors.
 - `test_model.py`: Checks the CPTs, inference results, and model behaviour.
 - `test_decision.py`: Checks utility calculations, action selection, ties, and changing difficulty.
 
-The model and decision functions return results without printing or writing files. The decision code receives the joint distribution and does not build or query the network. The demo connects the two and handles the output. Calendar access will be separate.
+The model, decision-making, calendar planning, and Google Calendar access remain separate. The decision code receives the joint distribution and does not build or query the network. The website connects these parts without putting API access inside the Bayesian model.
 
 ## Model Variables
 
@@ -64,7 +88,7 @@ The model and decision functions return results without printing or writing file
 
 Difficulty means how difficult the student currently finds the concept. It is inferred from a lightweight knowledge-check answer and does not describe an objective difficulty shared by every student. One question cannot measure mastery reliably, so these estimates are demonstration assumptions rather than formal assessments.
 
-For DaysRemaining, near means 0-2 days, moderate means 3-6 days, and far means 7 or more days. The current demo supplies these categories directly. Converting exam dates into categories will be added with scheduling.
+For DaysRemaining, near means 0-2 days, moderate means 3-6 days, and far means 7 or more days. The command-line demo supplies these categories directly. The website calculates the category from the saved exam date.
 
 ```mermaid
 flowchart TD
@@ -133,7 +157,7 @@ For the website, evidence contains BayesAnswer, ClusteringAnswer, UtilityAnswer,
 | Light review | 60 minutes | Review material the student partly understands |
 | Focused study | 120 minutes | Spend more time working through difficult material |
 
-These are recommendations at this stage. Rest does not remove calendar events.
+Rest creates no study proposal and does not remove existing calendar events.
 
 The utility function is:
 
@@ -184,6 +208,8 @@ python -m unittest -v
 ```
 
 The model tests check the 10-variable limit, valid CPTs, answer likelihoods, inferred concept difficulty, a hand-calculated joint distribution, missing evidence, invalid evidence, and the effect of changing inputs. They cover all 243 direct-difficulty combinations when checking normalization and the effect of urgency and stress. They also check that increasing any concept's difficulty reduces the probability of high readiness.
+
+The calendar tests use mocked Google services, so they do not require credentials or change a real calendar. They cover authentication, calendar selection, event reading, timing and conflict checks, duplicate prevention, retry recovery, exam events, study-session finalization, dragging, and Streamlit reruns.
 
 The decision tests check hand-calculated expected utilities, reordered variable/state labels, uncertainty, exact ties, stress costs, and different actions for different difficulties. Across all 243 complete inputs, they check finite utilities and selection of a maximum-utility action.
 

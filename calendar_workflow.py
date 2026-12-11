@@ -8,6 +8,7 @@ from googleapiclient.errors import HttpError
 from google_calendar import (
     create_exam_event,
     create_study_event,
+    get_study_event_id,
     read_calendar_events,
     update_exam_event,
     update_study_event,
@@ -47,7 +48,14 @@ def save_new_session(
             service, calendar["id"], range_start, range_end
         )
         validate_proposal_timing(proposal, exam, now)
-        validate_calendar_availability(proposal, calendar_events)
+        expected_event_id = get_study_event_id(
+            calendar, proposal, exam, proposal["start"]
+        )
+        other_events = [
+            event for event in calendar_events
+            if event.get("id") != expected_event_id
+        ]
+        validate_calendar_availability(proposal, other_events)
         saved_event = create_study_event(
             service, calendar, proposal, exam,
             proposal["start"], proposal["time_zone"]

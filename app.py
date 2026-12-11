@@ -9,6 +9,7 @@ from calendar_plan import (
     DEFAULT_STUDY_START,
     create_calendar_proposal,
     find_available_start_times,
+    get_saved_session_for_date,
     set_proposal_start,
     validate_proposal_timing,
 )
@@ -18,7 +19,6 @@ from calendar_workflow import (
     CalendarWorkflowError,
     save_exam_to_calendar,
     save_new_session,
-    update_and_refresh_session,
 )
 from decision import ACTION_MINUTES, get_meu_action
 from exams import STRESS_STATES, create_exam, get_exam_evidence
@@ -357,6 +357,15 @@ def get_calendar_range(reference_date, time_zone):
     return range_start, range_start + timedelta(days=7)
 
 
+def clear_google_calendar_connection():
+    # Return the interface to its disconnected state
+    st.session_state.google_calendar_service = None
+    st.session_state.google_calendars = []
+    st.session_state.google_calendar_id = None
+    st.session_state.google_calendar_events = []
+    st.session_state.calendar_component_revision += 1
+
+
 def render_google_calendar(exam, proposal, reference_date):
     st.markdown("##### Google Calendar")
     st.caption(
@@ -407,8 +416,13 @@ def render_google_calendar(exam, proposal, reference_date):
         )
         st.session_state.google_calendar_events = calendar_events
     except (GoogleAuthError, HttpError, OSError, CalendarAuthenticationError):
-        st.error("Google Calendar could not be refreshed. Try connecting again.")
+        st.error("Google Calendar could not be refreshed.")
         calendar_events = st.session_state.google_calendar_events
+        st.button(
+            "Reconnect Google Calendar",
+            key="reconnect_google_calendar",
+            on_click=clear_google_calendar_connection,
+        )
 
     if "calendar_success" in st.session_state:
         st.success(st.session_state.pop("calendar_success"))
@@ -456,46 +470,30 @@ def render_google_calendar(exam, proposal, reference_date):
         except (CalendarWorkflowError, ValueError) as error:
             st.error(str(error))
 
-    saved_event = exam.get("calendar_event")
+    saved_event = get_saved_session_for_date(exam, reference_date)
     if saved_event:
+        st.success("This study session is saved and no longer editable in the planner.")
         st.caption(f"Saved Google event ID: {saved_event['event_id']}")
         if saved_event.get("html_link"):
             st.link_button("Open saved event", saved_event["html_link"])
 
-    if proposal is None:
+    if proposal is None or saved_event is not None:
         return calendar_events
-    wrong_calendar = (
-        saved_event is not None
-        and saved_event["calendar_id"] != calendar["id"]
-    )
-    if wrong_calendar:
-        st.warning(
-            "This exam's study session is saved in another calendar. Select that "
-            "calendar before updating it."
-        )
-    button_label = "Update saved study session" if saved_event else "Save study session"
-    save_disabled = bool(
-        st.session_state.get("calendar_timing_error") or wrong_calendar
-    )
+    save_disabled = bool(st.session_state.get("calendar_timing_error"))
     if st.button(
-        button_label, key="save_google_event", type="primary",
+        "Save study session", key="save_google_event", type="primary",
         disabled=save_disabled
     ):
         try:
-            if saved_event:
-                saved_event, calendar_events = update_and_refresh_session(
-                    service, calendar, saved_event, proposal, exam,
-                    range_start, range_end
-                )
-                message = "Study session updated in Google Calendar."
-            else:
-                saved_event, calendar_events = save_new_session(
-                    service, calendar, proposal, exam, range_start, range_end
-                )
-                message = "Study session saved to Google Calendar."
+            saved_event, calendar_events = save_new_session(
+                service, calendar, proposal, exam, range_start, range_end
+            )
             exam["calendar_event"] = saved_event
+            st.session_state.calendar_proposal = None
             st.session_state.google_calendar_events = calendar_events
-            st.session_state.calendar_success = message
+            st.session_state.calendar_success = (
+                "Study session saved to Google Calendar."
+            )
             st.session_state.calendar_component_revision += 1
             st.rerun()
         except (CalendarWorkflowError, ValueError) as error:
@@ -538,8 +536,11 @@ def render_recommendation(exam, dirty):
             "date": today, "belief": belief, "difficulties": difficulties,
             "action": action, "utilities": utilities
         }
-        st.session_state.calendar_proposal = create_calendar_proposal(
-            exam, action, today, st.session_state.study_start_time
+        st.session_state.calendar_proposal = (
+            None if get_saved_session_for_date(exam, today)
+            else create_calendar_proposal(
+                exam, action, today, st.session_state.study_start_time
+            )
         )
     result = st.session_state.recommendation
     if result is None:
@@ -564,39 +565,47 @@ def render_recommendation(exam, dirty):
         )
     else:
         proposal = st.session_state.calendar_proposal
-        selected_start = st.time_input(
-            "Study session start time",
-            key="study_start_time",
-            step=900,
-            help="This is the time that will be used when the session is saved.",
-        )
-        proposal = set_proposal_start(
-            proposal, selected_start, exam["time_zone"]
-        )
-        st.session_state.calendar_proposal = proposal
-        try:
-            validate_proposal_timing(proposal, exam)
-            st.session_state.calendar_timing_error = None
-        except ValueError as error:
-            st.session_state.calendar_timing_error = str(error)
-        st.caption("Status: Unsaved proposal")
-        st.info(
-            f"Preview: {proposal['duration_minutes']} minutes of {action.lower()}. "
-            "No Google Calendar event has been created yet."
-        )
-        st.caption(
-            f"Selected time: {proposal['start']:%I:%M %p} to "
-            f"{proposal['end']:%I:%M %p} ({proposal['time_zone']})."
-        )
-        if st.session_state.calendar_timing_error:
-            st.error(st.session_state.calendar_timing_error)
-        available_times = find_available_start_times(proposal, exam, [])
-        if not available_times:
-            st.warning(
-                f"The full {proposal['duration_minutes']}-minute {action.lower()} "
-                "session cannot fit today. The recommendation has not been "
-                "replaced with a shorter action."
+        saved_event = get_saved_session_for_date(exam, today)
+        if proposal is None and saved_event:
+            st.caption("Status: Saved to Google Calendar")
+            st.info(
+                f"Finalized time: {saved_event['start']:%I:%M %p} to "
+                f"{saved_event['end']:%I:%M %p}."
             )
+        else:
+            selected_start = st.time_input(
+                "Study session start time",
+                key="study_start_time",
+                step=900,
+                help="This is the time that will be used when the session is saved.",
+            )
+            proposal = set_proposal_start(
+                proposal, selected_start, exam["time_zone"]
+            )
+            st.session_state.calendar_proposal = proposal
+            try:
+                validate_proposal_timing(proposal, exam)
+                st.session_state.calendar_timing_error = None
+            except ValueError as error:
+                st.session_state.calendar_timing_error = str(error)
+            st.caption("Status: Unsaved proposal")
+            st.info(
+                f"Preview: {proposal['duration_minutes']} minutes of {action.lower()}. "
+                "No Google Calendar event has been created yet."
+            )
+            st.caption(
+                f"Selected time: {proposal['start']:%I:%M %p} to "
+                f"{proposal['end']:%I:%M %p} ({proposal['time_zone']})."
+            )
+            if st.session_state.calendar_timing_error:
+                st.error(st.session_state.calendar_timing_error)
+            available_times = find_available_start_times(proposal, exam, [])
+            if not available_times:
+                st.warning(
+                    f"The full {proposal['duration_minutes']}-minute {action.lower()} "
+                    "session cannot fit today. The recommendation has not been "
+                    "replaced with a shorter action."
+                )
     show_samples = st.toggle(
         "Show sample calendar events", value=False, key="show_sample_calendar",
         help="Uses demonstration data only. It does not read or change Google Calendar."
@@ -618,7 +627,9 @@ def render_recommendation(exam, dirty):
         st.session_state.exams, st.session_state.calendar_proposal,
         today, include_samples=show_samples, google_events=google_events
     )
-    preview_sources = ["Google Calendar", "Exam", "Selected proposal"]
+    preview_sources = ["Google Calendar", "Exam"]
+    if st.session_state.calendar_proposal is not None:
+        preview_sources.append("Selected proposal")
     if show_samples:
         preview_sources.insert(0, "Sample")
     st.markdown(f"**Week preview** · {' · '.join(preview_sources)}")
@@ -820,7 +831,10 @@ def main():
     with results:
         st.subheader("Today's recommendation")
         render_recommendation(exam, dirty)
-        st.caption("This is a study recommendation. No calendar event is created.")
+        st.caption(
+            "A recommendation changes Google Calendar only after you choose an "
+            "Add or Save button."
+        )
     render_variable_details(exam)
     st.divider()
     st.caption("Exams stay in this browser session. Reloading the page or restarting the app clears them.")
