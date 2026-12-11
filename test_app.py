@@ -383,6 +383,23 @@ class TestApp(unittest.TestCase):
         app.run()
         self.assertEqual(events_api.insert.call_count, 1)
 
+    def test_failed_calendar_refresh_can_return_to_connect_state(self):
+        service, _ = self.create_mock_calendar_service()
+        service.events.return_value.list.return_value.execute.side_effect = OSError(
+            "offline"
+        )
+        app = self.create_connected_calendar_app(service)
+        self.save_exam_in_app(app)
+        app.button(key="recommend").click().run()
+
+        app.button(key="reconnect_google_calendar").click().run()
+
+        self.assertFalse(app.exception)
+        self.assertIsNone(app.session_state["google_calendar_service"])
+        self.assertEqual(app.session_state["google_calendars"], [])
+        self.assertEqual(app.session_state["google_calendar_events"], [])
+        self.assertIn("connect_google_calendar", [button.key for button in app.button])
+
     def test_saved_study_session_cannot_be_edited_in_the_planner(self):
         service, created_events = self.create_mock_calendar_service()
         events_api = service.events.return_value

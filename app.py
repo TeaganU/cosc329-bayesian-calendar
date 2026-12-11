@@ -357,6 +357,15 @@ def get_calendar_range(reference_date, time_zone):
     return range_start, range_start + timedelta(days=7)
 
 
+def clear_google_calendar_connection():
+    # Return the interface to its disconnected state
+    st.session_state.google_calendar_service = None
+    st.session_state.google_calendars = []
+    st.session_state.google_calendar_id = None
+    st.session_state.google_calendar_events = []
+    st.session_state.calendar_component_revision += 1
+
+
 def render_google_calendar(exam, proposal, reference_date):
     st.markdown("##### Google Calendar")
     st.caption(
@@ -407,8 +416,13 @@ def render_google_calendar(exam, proposal, reference_date):
         )
         st.session_state.google_calendar_events = calendar_events
     except (GoogleAuthError, HttpError, OSError, CalendarAuthenticationError):
-        st.error("Google Calendar could not be refreshed. Try connecting again.")
+        st.error("Google Calendar could not be refreshed.")
         calendar_events = st.session_state.google_calendar_events
+        st.button(
+            "Reconnect Google Calendar",
+            key="reconnect_google_calendar",
+            on_click=clear_google_calendar_connection,
+        )
 
     if "calendar_success" in st.session_state:
         st.success(st.session_state.pop("calendar_success"))

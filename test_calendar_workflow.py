@@ -85,6 +85,40 @@ class TestCalendarWorkflow(unittest.TestCase):
         self.assertEqual(calendar_events, refreshed)
         self.assertEqual(read_events.call_count, 2)
 
+    @patch("calendar_workflow.get_study_event_id", return_value="bsp12345")
+    @patch("calendar_workflow.create_study_event")
+    @patch("calendar_workflow.read_calendar_events")
+    def test_retry_recovers_when_creation_succeeded_before_refresh_failed(
+        self, read_events, create_event, get_event_id
+    ):
+        matching_event = {
+            "id": "bsp12345", "title": "Light review", "all_day": False,
+            "start": self.proposal["start"], "end": self.proposal["end"],
+        }
+        read_events.side_effect = [
+            [], OSError("offline"), [matching_event], [matching_event]
+        ]
+        create_event.side_effect = [
+            self.saved_event,
+            self.saved_event | {"status": "already_saved"},
+        ]
+
+        with self.assertRaisesRegex(CalendarWorkflowError, "retry"):
+            save_new_session(
+                Mock(), self.calendar, self.proposal, self.exam,
+                self.range_start, self.range_end, self.now
+            )
+
+        saved, events = save_new_session(
+            Mock(), self.calendar, self.proposal, self.exam,
+            self.range_start, self.range_end, self.now
+        )
+
+        self.assertEqual(saved["status"], "already_saved")
+        self.assertEqual(events, [matching_event])
+        self.assertEqual(create_event.call_count, 2)
+        self.assertEqual(get_event_id.call_count, 2)
+
     @patch("calendar_workflow.create_exam_event")
     @patch("calendar_workflow.read_calendar_events")
     def test_exam_save_refreshes_calendar_events(self, read_events, create_event):
