@@ -30,6 +30,7 @@ class TestApp(unittest.TestCase):
         self.assertEqual(exam["title"], "COSC 329")
         self.assertEqual(exam["date"], date.today() + timedelta(days=4))
         self.assertEqual(exam["time"], time(14))
+        self.assertEqual(exam["time_zone"], "America/Vancouver")
         self.assertEqual(self.app.session_state["active_tab"], "Recommendation")
 
     def test_reject_blank_title(self):
@@ -182,16 +183,35 @@ class TestApp(unittest.TestCase):
         self.app.button(key="recommend").click().run()
 
         proposal = self.app.session_state["calendar_proposal"]
-        self.assertEqual(proposal, {
+        self.assertEqual({
+            key: proposal[key] for key in [
+                "status", "exam_title", "date", "action", "duration_minutes"
+            ]
+        }, {
             "status": "unsaved",
             "exam_title": "COSC 329",
             "date": date.today(),
             "action": "Light review",
             "duration_minutes": 60
         })
+        self.assertEqual(proposal["start"].time(), time(15))
+        self.assertEqual(proposal["end"].time(), time(16))
         self.assertNotIn("event_id", proposal)
         self.app.run()
         self.assertEqual(self.app.session_state["calendar_proposal"], proposal)
+
+    def test_user_selects_study_start_time(self):
+        self.app.radio(key="bayes_answer").set_value("incorrect")
+        self.app.radio(key="clustering_answer").set_value("correct")
+        self.app.radio(key="utility_answer").set_value("not_sure")
+        self.save_exam()
+        self.app.button(key="recommend").click().run()
+
+        self.app.time_input(key="study_start_time").set_value(time(16, 30)).run()
+
+        proposal = self.app.session_state["calendar_proposal"]
+        self.assertEqual(proposal["start"].time(), time(16, 30))
+        self.assertEqual(proposal["end"].time(), time(17, 30))
 
     def test_rest_creates_no_calendar_proposal(self):
         self.save_exam()

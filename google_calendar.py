@@ -159,6 +159,7 @@ def _parse_google_event(item):
         "start": start,
         "end": end,
         "all_day": all_day,
+        "busy": item.get("transparency") != "transparent",
     }
 
 

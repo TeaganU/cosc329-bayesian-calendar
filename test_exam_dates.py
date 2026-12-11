@@ -1,8 +1,14 @@
 import unittest
-from datetime import date, timedelta
+from datetime import date, datetime, time, timedelta
 from unittest.mock import patch
+from zoneinfo import ZoneInfo
 
-from exam_dates import get_exam_timing, parse_date
+from exam_dates import (
+    get_exam_datetime,
+    get_exam_timing,
+    parse_date,
+    validate_exam_datetime,
+)
 
 
 class TestExamDates(unittest.TestCase):
@@ -45,6 +51,49 @@ class TestExamDates(unittest.TestCase):
         with patch("exam_dates.date") as mock_date:
             mock_date.today.return_value = date(2026, 11, 30)
             self.assertEqual(get_exam_timing(date(2026, 12, 4)), (4, "moderate"))
+
+    def test_exam_datetime_uses_explicit_timezone(self):
+        winter = get_exam_datetime(
+            date(2026, 1, 15), time(9), "America/New_York"
+        )
+        summer = get_exam_datetime(
+            date(2026, 7, 15), time(9), "America/New_York"
+        )
+
+        self.assertEqual(winter.utcoffset(), timedelta(hours=-5))
+        self.assertEqual(summer.utcoffset(), timedelta(hours=-4))
+
+    def test_rejects_daylight_saving_edge_times(self):
+        with self.assertRaisesRegex(ValueError, "does not exist"):
+            get_exam_datetime(
+                date(2026, 3, 8), time(2, 30), "America/New_York"
+            )
+        with self.assertRaisesRegex(ValueError, "ambiguous"):
+            get_exam_datetime(
+                date(2026, 11, 1), time(1, 30), "America/New_York"
+            )
+
+    def test_rejects_exam_that_has_started(self):
+        zone = ZoneInfo("America/New_York")
+        now = datetime(2026, 12, 9, 14, 0, tzinfo=zone)
+
+        with self.assertRaisesRegex(ValueError, "must be in the future"):
+            validate_exam_datetime(
+                date(2026, 12, 9), time(13, 59),
+                "America/New_York", now
+            )
+        with self.assertRaisesRegex(ValueError, "must be in the future"):
+            validate_exam_datetime(
+                date(2026, 12, 9), time(14),
+                "America/New_York", now
+            )
+        self.assertEqual(
+            validate_exam_datetime(
+                date(2026, 12, 9), time(14, 1),
+                "America/New_York", now
+            ),
+            datetime(2026, 12, 9, 14, 1, tzinfo=zone),
+        )
 
 
 if __name__ == "__main__":

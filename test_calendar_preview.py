@@ -1,5 +1,6 @@
 import unittest
 from datetime import date, datetime, time
+from zoneinfo import ZoneInfo
 
 from calendar_preview import (
     assign_event_lanes, build_calendar_events, build_week_calendar_html,
@@ -16,7 +17,13 @@ class TestCalendarPreview(unittest.TestCase):
         }
         self.proposal = {
             "status": "unsaved", "exam_title": "COSC 329 final",
-            "date": self.today, "action": "Light review", "duration_minutes": 60
+            "date": self.today, "action": "Light review", "duration_minutes": 60,
+            "start": datetime(
+                2026, 12, 2, 15, tzinfo=ZoneInfo("America/Vancouver")
+            ),
+            "end": datetime(
+                2026, 12, 2, 16, tzinfo=ZoneInfo("America/Vancouver")
+            ),
         }
 
     def test_week_runs_from_monday_to_sunday(self):
@@ -41,7 +48,7 @@ class TestCalendarPreview(unittest.TestCase):
         self.assertIn("Gym", calendar)
         self.assertIn("COSC 329 final exam", calendar)
         self.assertIn("Light review", calendar)
-        self.assertIn("Simulated · 60 min", calendar)
+        self.assertIn("Selected · 60 min", calendar)
         self.assertIn("3–4 PM", calendar)
         self.assertIn("planner-hour-line", calendar)
         self.assertIn("12 AM", calendar)
@@ -51,7 +58,8 @@ class TestCalendarPreview(unittest.TestCase):
 
     def test_proposal_block_uses_action_duration(self):
         focused = self.proposal | {
-            "action": "Focused study", "duration_minutes": 120
+            "action": "Focused study", "duration_minutes": 120,
+            "end": self.proposal["end"].replace(hour=17),
         }
         events = build_calendar_events(
             [], focused, self.today, include_samples=False

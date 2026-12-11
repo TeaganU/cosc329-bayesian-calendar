@@ -2,7 +2,13 @@ from datetime import date, time, timedelta
 
 import streamlit as st
 
-from calendar_plan import create_calendar_proposal
+from calendar_plan import (
+    DEFAULT_STUDY_START,
+    create_calendar_proposal,
+    find_available_start_times,
+    set_proposal_start,
+    validate_proposal_timing,
+)
 from calendar_preview import build_calendar_events, build_week_calendar_html
 from decision import ACTION_MINUTES, get_meu_action
 from exams import STRESS_STATES, create_exam, get_exam_evidence
@@ -186,6 +192,7 @@ def load_selected_exam():
     st.session_state.stress = evidence.get("CurrentStress", "medium")
     st.session_state.recommendation = None
     st.session_state.calendar_proposal = None
+    st.session_state.study_start_time = DEFAULT_STUDY_START
     st.session_state.active_tab = "Exam details"
 
 
@@ -283,7 +290,9 @@ def render_exam_form():
         exam = None
         error_message = str(error)
     saved_inputs = None if saved is None else {
-        key: saved[key] for key in ["title", "date", "time", "student_evidence"]
+        key: saved[key] for key in [
+            "title", "date", "time", "time_zone", "student_evidence"
+        ]
     }
     dirty = exam is None or exam != saved_inputs
     if dirty:
@@ -343,7 +352,7 @@ def render_recommendation(exam, dirty):
             "action": action, "utilities": utilities
         }
         st.session_state.calendar_proposal = create_calendar_proposal(
-            exam, action, today
+            exam, action, today, st.session_state.study_start_time
         )
     result = st.session_state.recommendation
     if result is None:
@@ -368,11 +377,39 @@ def render_recommendation(exam, dirty):
         )
     else:
         proposal = st.session_state.calendar_proposal
+        selected_start = st.time_input(
+            "Study session start time",
+            key="study_start_time",
+            step=900,
+            help="This is the time that will be used when the session is saved.",
+        )
+        proposal = set_proposal_start(
+            proposal, selected_start, exam["time_zone"]
+        )
+        st.session_state.calendar_proposal = proposal
+        try:
+            validate_proposal_timing(proposal, exam)
+            st.session_state.calendar_timing_error = None
+        except ValueError as error:
+            st.session_state.calendar_timing_error = str(error)
         st.caption("Status: Unsaved proposal")
         st.info(
             f"Preview: {proposal['duration_minutes']} minutes of {action.lower()}. "
             "No Google Calendar event has been created yet."
         )
+        st.caption(
+            f"Selected time: {proposal['start']:%I:%M %p} to "
+            f"{proposal['end']:%I:%M %p} ({proposal['time_zone']})."
+        )
+        if st.session_state.calendar_timing_error:
+            st.error(st.session_state.calendar_timing_error)
+        available_times = find_available_start_times(proposal, exam, [])
+        if not available_times:
+            st.warning(
+                f"The full {proposal['duration_minutes']}-minute {action.lower()} "
+                "session cannot fit today. The recommendation has not been "
+                "replaced with a shorter action."
+            )
     show_samples = st.toggle(
         "Show sample calendar events", value=True, key="show_sample_calendar",
         help="Uses demonstration data only. It does not read or change Google Calendar."
@@ -384,18 +421,15 @@ def render_recommendation(exam, dirty):
         )
     if st.session_state.calendar_proposal is not None:
         st.caption(
-            "The unsaved proposal starts at a simulated 3:00 PM so its duration "
-            "is visible."
-        )
-        st.caption(
-            "Drag the study block vertically to preview another time in 15-minute "
-            "steps. It stays on the same day and is stored only in this browser tab."
+            "Use the start-time field above to choose the saved time. You can also "
+            "drag the block to compare another time visually; dragging does not "
+            "change the selected value."
         )
     calendar_events = build_calendar_events(
         st.session_state.exams, st.session_state.calendar_proposal,
         today, include_samples=show_samples
     )
-    st.markdown("**Week preview** · Sample · Exam · Unsaved proposal")
+    st.markdown("**Week preview** · Sample · Exam · Selected proposal")
     st.iframe(
         build_week_calendar_html(calendar_events, today),
         height=680,
