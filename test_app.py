@@ -483,6 +483,29 @@ class TestApp(unittest.TestCase):
         app.button(key="recommend").click().run()
         self.assertNotIn("save_google_exam", [button.key for button in app.button])
 
+    def test_recommendation_uses_nearby_free_calendar_time(self):
+        service, calendar_items = self.create_mock_calendar_service()
+        zone = ZoneInfo("America/Vancouver")
+        busy_start = datetime.combine(date.today(), time(15), tzinfo=zone)
+        calendar_items.append({
+            "id": "class-1", "summary": "Class",
+            "start": {"dateTime": busy_start.isoformat()},
+            "end": {"dateTime": (busy_start + timedelta(hours=1)).isoformat()},
+        })
+        app = self.create_connected_calendar_app(service)
+        self.save_exam_in_app(app)
+
+        app.button(key="recommend").click().run()
+
+        proposal = app.session_state["calendar_proposal"]
+        self.assertEqual(proposal["start"].time(), time(16))
+        self.assertEqual(proposal["end"].time(), time(17))
+        self.assertEqual(app.time_input(key="study_start_time").value, time(16))
+        self.assertIn(
+            "The suggested time is free across the calendars selected above.",
+            [caption.value for caption in app.caption],
+        )
+
     def create_mock_calendar_service(self):
         service = Mock()
         created_events = []

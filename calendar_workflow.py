@@ -10,6 +10,7 @@ from google_calendar import (
     create_study_event,
     get_study_event_id,
     read_calendar_events,
+    read_calendar_events_for_calendars,
     update_exam_event,
     update_study_event,
 )
@@ -40,29 +41,48 @@ def _raise_friendly_calendar_error(error):
 
 
 def save_new_session(
-    service, calendar, proposal, exam, range_start, range_end, now=None
+    service, calendar, proposal, exam, range_start, range_end, now=None,
+    availability_calendars=None, availability_calendar_ids=None,
 ):
     """Recheck, save, and refresh one new calendar session."""
     try:
-        calendar_events = read_calendar_events(
-            service, calendar["id"], range_start, range_end
-        )
+        if availability_calendars is None:
+            calendar_events = read_calendar_events(
+                service, calendar["id"], range_start, range_end
+            )
+        else:
+            calendar_ids = list(availability_calendar_ids or [])
+            if calendar["id"] not in calendar_ids:
+                calendar_ids.append(calendar["id"])
+            calendar_events = read_calendar_events_for_calendars(
+                service, availability_calendars, calendar_ids,
+                range_start, range_end
+            )
         validate_proposal_timing(proposal, exam, now)
         expected_event_id = get_study_event_id(
             calendar, proposal, exam, proposal["start"]
         )
         other_events = [
             event for event in calendar_events
-            if event.get("id") != expected_event_id
+            if not (
+                event.get("id") == expected_event_id
+                and event.get("calendar_id") in {None, calendar["id"]}
+            )
         ]
         validate_calendar_availability(proposal, other_events)
         saved_event = create_study_event(
             service, calendar, proposal, exam,
             proposal["start"], proposal["time_zone"]
         )
-        refreshed_events = read_calendar_events(
-            service, calendar["id"], range_start, range_end
-        )
+        if availability_calendars is None:
+            refreshed_events = read_calendar_events(
+                service, calendar["id"], range_start, range_end
+            )
+        else:
+            refreshed_events = read_calendar_events_for_calendars(
+                service, availability_calendars, calendar_ids,
+                range_start, range_end
+            )
     except (HttpError, GoogleAuthError, OSError) as error:
         _raise_friendly_calendar_error(error)
     return saved_event, refreshed_events

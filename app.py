@@ -7,10 +7,13 @@ from googleapiclient.errors import HttpError
 
 from calendar_plan import (
     DEFAULT_STUDY_START,
+    CalendarConflictError,
+    choose_suggested_start,
     create_calendar_proposal,
     find_available_start_times,
     get_saved_session_for_date,
     set_proposal_start,
+    validate_calendar_availability,
     validate_proposal_timing,
 )
 from calendar_component import render_week_calendar
@@ -234,6 +237,7 @@ def load_selected_exam():
     st.session_state.exam_source_event = exam.get("source_calendar_event")
     st.session_state.recommendation = None
     st.session_state.calendar_proposal = None
+    st.session_state.calendar_suggestion_message = None
     st.session_state.study_start_time = DEFAULT_STUDY_START
     st.session_state.active_tab = "Exam details"
 
@@ -744,14 +748,26 @@ def render_google_calendar(exam, proposal, reference_date):
 
     if proposal is None or saved_event is not None:
         return calendar_events
-    save_disabled = bool(st.session_state.get("calendar_timing_error"))
+    availability_error = None
+    try:
+        validate_calendar_availability(proposal, calendar_events)
+    except CalendarConflictError as error:
+        availability_error = str(error)
+        st.error(
+            f"{error} Choose another time or drag the study block to a free slot."
+        )
+    save_disabled = bool(
+        st.session_state.get("calendar_timing_error") or availability_error
+    )
     if st.button(
         "Save study session", key="save_google_event", type="primary",
         disabled=save_disabled
     ):
         try:
             saved_event, calendar_events = save_new_session(
-                service, calendar, proposal, exam, range_start, range_end
+                service, calendar, proposal, exam, range_start, range_end,
+                availability_calendars=calendars,
+                availability_calendar_ids=get_availability_calendar_ids(),
             )
             exam["calendar_event"] = saved_event
             st.session_state.calendar_proposal = None
@@ -801,12 +817,45 @@ def render_recommendation(exam, dirty):
             "date": today, "belief": belief, "difficulties": difficulties,
             "action": action, "utilities": utilities
         }
-        st.session_state.calendar_proposal = (
+        proposal = (
             None if get_saved_session_for_date(exam, today)
             else create_calendar_proposal(
                 exam, action, today, st.session_state.study_start_time
             )
         )
+        calendar_events = []
+        st.session_state.calendar_suggestion_message = None
+        if st.session_state.google_calendar_service is not None:
+            try:
+                calendar_events = read_availability_events(
+                    today, exam["time_zone"]
+                )
+                st.session_state.google_calendar_events = calendar_events
+            except (
+                CalendarAuthenticationError, GoogleAuthError, HttpError, OSError
+            ):
+                st.session_state.google_calendar_events = []
+                st.session_state.calendar_suggestion_message = (
+                    "Google Calendar could not be read, so the default study time is shown."
+                )
+        if proposal is not None:
+            suggested_start = choose_suggested_start(
+                proposal, exam, calendar_events
+            )
+            if suggested_start is not None:
+                proposal = set_proposal_start(
+                    proposal, suggested_start, exam["time_zone"]
+                )
+                st.session_state.study_start_time = suggested_start
+                if calendar_events:
+                    st.session_state.calendar_suggestion_message = (
+                        "The suggested time is free across the calendars selected above."
+                    )
+            elif calendar_events:
+                st.session_state.calendar_suggestion_message = (
+                    "No conflict-free time can fit the full recommendation today."
+                )
+        st.session_state.calendar_proposal = proposal
     result = st.session_state.recommendation
     if result is None:
         return
@@ -862,9 +911,13 @@ def render_recommendation(exam, dirty):
                 f"Selected time: {proposal['start']:%I:%M %p} to "
                 f"{proposal['end']:%I:%M %p} ({proposal['time_zone']})."
             )
+            if st.session_state.get("calendar_suggestion_message"):
+                st.caption(st.session_state.calendar_suggestion_message)
             if st.session_state.calendar_timing_error:
                 st.error(st.session_state.calendar_timing_error)
-            available_times = find_available_start_times(proposal, exam, [])
+            available_times = find_available_start_times(
+                proposal, exam, st.session_state.google_calendar_events
+            )
             if not available_times:
                 st.warning(
                     f"The full {proposal['duration_minutes']}-minute {action.lower()} "

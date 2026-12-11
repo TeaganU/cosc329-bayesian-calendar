@@ -5,6 +5,7 @@ from zoneinfo import ZoneInfo
 from calendar_plan import (
     CalendarConflictError,
     CalendarPlanError,
+    choose_suggested_start,
     create_calendar_proposal,
     find_available_start_times,
     find_calendar_conflicts,
@@ -15,6 +16,27 @@ from calendar_plan import (
 
 
 class TestCalendarPlan(unittest.TestCase):
+    def test_suggested_start_avoids_busy_events_near_preferred_time(self):
+        zone = ZoneInfo("America/Vancouver")
+        now = datetime(2026, 12, 2, 9, tzinfo=zone)
+        exam = {
+            "date": date(2026, 12, 4), "time": time(9),
+            "time_zone": "America/Vancouver",
+        }
+        proposal = create_calendar_proposal(
+            {"title": "COSC 329", "time_zone": "America/Vancouver"},
+            "Light review", date(2026, 12, 2), time(15)
+        )
+        events = [{
+            "title": "Class", "all_day": False, "busy": True,
+            "start": datetime(2026, 12, 2, 15, tzinfo=zone),
+            "end": datetime(2026, 12, 2, 16, tzinfo=zone),
+        }]
+
+        selected = choose_suggested_start(proposal, exam, events, now)
+
+        self.assertEqual(selected, time(16))
+
     def test_create_unsaved_proposal(self):
         exam = {"title": "COSC 329 final"}
         proposal = create_calendar_proposal(exam, "Focused study", date(2026, 12, 2))

@@ -155,3 +155,23 @@ def find_available_start_times(
             pass
         candidate += timedelta(minutes=step_minutes)
     return available
+
+
+def choose_suggested_start(
+    proposal, exam, events, now=None, preferred_time=DEFAULT_STUDY_START
+):
+    """Choose the free start closest to the preferred study time."""
+    available = find_available_start_times(proposal, exam, events, now)
+    if not available:
+        return None
+    preferred_minutes = preferred_time.hour * 60 + preferred_time.minute
+
+    def rank(start_time):
+        minutes = start_time.hour * 60 + start_time.minute
+        return (
+            abs(minutes - preferred_minutes),
+            0 if minutes >= preferred_minutes else 1,
+            minutes,
+        )
+
+    return min(available, key=rank)
