@@ -21,6 +21,7 @@ from google_calendar import (
     list_calendars,
     read_calendar_events,
     select_calendar,
+    update_study_event,
 )
 
 
@@ -404,6 +405,69 @@ class TestGoogleCalendarSelectionAndEventReading(unittest.TestCase):
             [call.kwargs["pageToken"] for call in list_request.call_args_list],
             [None, "page-2"],
         )
+
+
+class TestGoogleCalendarEventUpdate(unittest.TestCase):
+    def setUp(self):
+        self.service = Mock()
+        self.calendar = {
+            "id": "study-calendar", "primary": False, "writable": True
+        }
+        self.saved_event = {
+            "event_id": "bsp12345", "calendar_id": "study-calendar"
+        }
+        zone = ZoneInfo("America/Vancouver")
+        self.proposal = {
+            "exam_title": "COSC 329 final",
+            "action": "Light review",
+            "start": datetime(2026, 12, 9, 16, tzinfo=zone),
+            "end": datetime(2026, 12, 9, 17, tzinfo=zone),
+            "time_zone": "America/Vancouver",
+        }
+        self.exam = {
+            "title": "COSC 329 final",
+            "date": date(2026, 12, 13),
+            "time": time(14),
+        }
+
+    def test_updates_the_verified_event_without_changing_its_id(self):
+        self.service.events.return_value.get.return_value.execute.return_value = {
+            "id": "bsp12345",
+            "extendedProperties": {"private": {
+                "source": "bayesian-study-planner",
+                "proposalKey": "bsp12345",
+            }},
+        }
+        update = self.service.events.return_value.update
+        update.return_value.execute.return_value = {
+            "id": "bsp12345", "htmlLink": "https://calendar.google.com/event"
+        }
+
+        result = update_study_event(
+            self.service, self.calendar, self.saved_event,
+            self.proposal, self.exam
+        )
+
+        self.assertEqual(result["status"], "updated")
+        self.assertEqual(result["event_id"], "bsp12345")
+        update.assert_called_once()
+        self.assertEqual(update.call_args.kwargs["eventId"], "bsp12345")
+        self.assertEqual(
+            update.call_args.kwargs["body"]["start"]["dateTime"],
+            self.proposal["start"].isoformat(),
+        )
+
+    def test_rejects_an_event_not_created_by_this_app(self):
+        self.service.events.return_value.get.return_value.execute.return_value = {
+            "id": "bsp12345", "extendedProperties": {"private": {}}
+        }
+
+        with self.assertRaisesRegex(CalendarEventError, "created by this app"):
+            update_study_event(
+                self.service, self.calendar, self.saved_event,
+                self.proposal, self.exam
+            )
+        self.service.events.return_value.update.assert_not_called()
 
 
 if __name__ == "__main__":

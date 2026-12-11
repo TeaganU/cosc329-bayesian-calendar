@@ -200,27 +200,10 @@ def create_study_event(
         raise CalendarEventError("The study-session start must include a timezone.")
 
     end = start + timedelta(minutes=proposal["duration_minutes"])
-    exam_time = exam["time"].strftime("%I:%M %p").lstrip("0")
     event_id = get_study_event_id(calendar, proposal, exam, start)
-    event_body = {
-        "id": event_id,
-        "summary": f"{proposal['action']} for {proposal['exam_title']}",
-        "description": (
-            "Bayesian Study Planner recommendation.\n"
-            f"Exam: {exam['title']}\n"
-            f"Exam date: {exam['date'].isoformat()} at {exam_time}\n"
-            f"Study action: {proposal['action']}"
-        ),
-        "start": {"dateTime": start.isoformat(), "timeZone": time_zone},
-        "end": {"dateTime": end.isoformat(), "timeZone": time_zone},
-        "extendedProperties": {
-            "private": {
-                "source": "bayesian-study-planner",
-                "examTitle": exam["title"],
-                "proposalKey": event_id,
-            }
-        },
-    }
+    event_body = _build_study_event_body(
+        event_id, proposal, exam, start, end, time_zone
+    )
     try:
         saved = service.events().insert(
             calendarId=calendar["id"], body=event_body
@@ -269,3 +252,72 @@ def get_study_event_id(calendar, proposal, exam, start):
     )
     digest = sha256("|".join(values).encode("utf-8")).hexdigest()
     return f"bsp{digest[:40]}"
+
+
+def _build_study_event_body(
+    event_id, proposal, exam, start, end, time_zone
+):
+    exam_time = exam["time"].strftime("%I:%M %p").lstrip("0")
+    return {
+        "id": event_id,
+        "summary": f"{proposal['action']} for {proposal['exam_title']}",
+        "description": (
+            "Bayesian Study Planner recommendation.\n"
+            f"Exam: {exam['title']}\n"
+            f"Exam date: {exam['date'].isoformat()} at {exam_time}\n"
+            f"Study action: {proposal['action']}"
+        ),
+        "start": {"dateTime": start.isoformat(), "timeZone": time_zone},
+        "end": {"dateTime": end.isoformat(), "timeZone": time_zone},
+        "extendedProperties": {
+            "private": {
+                "source": "bayesian-study-planner",
+                "examTitle": exam["title"],
+                "proposalKey": event_id,
+            }
+        },
+    }
+
+
+def update_study_event(service, calendar, saved_event, proposal, exam):
+    """Update one verified app-created event without changing its ID."""
+    if calendar["primary"] or not calendar["writable"]:
+        raise CalendarSelectionError(
+            "Study events require a writable secondary calendar."
+        )
+    if saved_event.get("calendar_id") != calendar["id"]:
+        raise CalendarEventError("The saved event belongs to another calendar.")
+
+    event_id = saved_event.get("event_id")
+    existing = service.events().get(
+        calendarId=calendar["id"], eventId=event_id
+    ).execute()
+    private_data = existing.get("extendedProperties", {}).get("private", {})
+    if (
+        private_data.get("source") != "bayesian-study-planner"
+        or private_data.get("proposalKey") != event_id
+    ):
+        raise CalendarEventError("Only an event created by this app can be updated.")
+
+    start = proposal["start"]
+    end = proposal["end"]
+    event_body = _build_study_event_body(
+        event_id, proposal, exam, start, end, proposal["time_zone"]
+    )
+    updated = service.events().update(
+        calendarId=calendar["id"], eventId=event_id, body=event_body
+    ).execute()
+    if updated.get("id") != event_id:
+        raise CalendarEventError(
+            "Google Calendar did not confirm that the event was updated."
+        )
+    return {
+        "status": "updated",
+        "event_id": event_id,
+        "html_link": updated.get("htmlLink"),
+        "calendar_id": calendar["id"],
+        "exam_title": exam["title"],
+        "proposal_key": event_id,
+        "start": start,
+        "end": end,
+    }
