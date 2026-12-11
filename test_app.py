@@ -359,6 +359,7 @@ class TestApp(unittest.TestCase):
         self.assertEqual(events_api.insert.call_count, 1)
         saved = app.session_state["exams"][0]["calendar_event"]
         self.assertEqual(saved["event_id"], created_events[0]["id"])
+        self.assertEqual(app.session_state["calendar_component_revision"], 1)
         app.run()
         self.assertEqual(events_api.insert.call_count, 1)
 
@@ -375,6 +376,7 @@ class TestApp(unittest.TestCase):
         self.assertEqual(events_api.insert.call_count, 1)
         saved = app.session_state["exams"][0]["exam_calendar_event"]
         self.assertEqual(saved["event_id"], created_events[0]["id"])
+        self.assertEqual(app.session_state["calendar_component_revision"], 1)
         app.run()
         self.assertEqual(events_api.insert.call_count, 1)
 
@@ -394,6 +396,7 @@ class TestApp(unittest.TestCase):
         self.assertFalse(app.exception)
         self.assertEqual(events_api.insert.call_count, 1)
         self.assertEqual(events_api.update.call_count, 1)
+        self.assertEqual(app.session_state["calendar_component_revision"], 2)
         self.assertNotEqual(first_time, second_time)
         self.assertEqual(created_events[0]["id"], event_id)
         self.assertEqual(

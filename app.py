@@ -193,6 +193,8 @@ def initialize_session():
         st.session_state.google_calendars = []
         st.session_state.google_calendar_id = None
         st.session_state.google_calendar_events = []
+    if "calendar_component_revision" not in st.session_state:
+        st.session_state.calendar_component_revision = 0
     if "pending_selection" in st.session_state:
         st.session_state.selected_exam = st.session_state.pop("pending_selection")
         load_selected_exam()
@@ -374,6 +376,7 @@ def render_google_calendar(exam, proposal, reference_date):
                 st.session_state.google_calendar_service = service
                 st.session_state.google_calendars = calendars
                 st.session_state.google_calendar_id = calendars[0]["id"]
+                st.session_state.calendar_component_revision += 1
                 st.rerun()
             except (
                 CalendarAuthenticationError, GoogleAuthError, HttpError, OSError
@@ -448,6 +451,7 @@ def render_google_calendar(exam, proposal, reference_date):
             st.session_state.calendar_success = (
                 f"Exam {action} in Google Calendar."
             )
+            st.session_state.calendar_component_revision += 1
             st.rerun()
         except (CalendarWorkflowError, ValueError) as error:
             st.error(str(error))
@@ -492,6 +496,7 @@ def render_google_calendar(exam, proposal, reference_date):
             exam["calendar_event"] = saved_event
             st.session_state.google_calendar_events = calendar_events
             st.session_state.calendar_success = message
+            st.session_state.calendar_component_revision += 1
             st.rerun()
         except (CalendarWorkflowError, ValueError) as error:
             st.error(str(error))
@@ -620,8 +625,10 @@ def render_recommendation(exam, dirty):
     proposal = st.session_state.calendar_proposal
     component_key = (
         f"week-calendar-{proposal['date']}-{proposal['exam_title']}-"
-        f"{proposal['action']}-{proposal['duration_minutes']}"
-        if proposal else "week-calendar-static"
+        f"{proposal['action']}-{proposal['duration_minutes']}-"
+        f"r{st.session_state.calendar_component_revision}"
+        if proposal
+        else f"week-calendar-static-r{st.session_state.calendar_component_revision}"
     )
     dragged_minutes = render_week_calendar(
         build_week_calendar_html(calendar_events, today), component_key
