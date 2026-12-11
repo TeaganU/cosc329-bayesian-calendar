@@ -831,7 +831,10 @@ def main():
     with results:
         st.subheader("Today's recommendation")
         render_recommendation(exam, dirty)
-        st.caption("This is a study recommendation. No calendar event is created.")
+        st.caption(
+            "A recommendation changes Google Calendar only after you choose an "
+            "Add or Save button."
+        )
     render_variable_details(exam)
     st.divider()
     st.caption("Exams stay in this browser session. Reloading the page or restarting the app clears them.")
