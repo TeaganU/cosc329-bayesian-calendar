@@ -1,0 +1,408 @@
+import tempfile
+import unittest
+from datetime import date, datetime, time, timezone
+from pathlib import Path
+from unittest.mock import Mock, patch
+from zoneinfo import ZoneInfo
+
+from google.auth.exceptions import RefreshError
+from googleapiclient.errors import HttpError
+
+from google_calendar import (
+    CALENDAR_SCOPES,
+    CalendarAuthenticationError,
+    CalendarEventError,
+    CalendarSelectionError,
+    authenticate_google_calendar,
+    build_google_calendar_service,
+    create_study_event,
+    get_selectable_calendars,
+    get_study_event_id,
+    list_calendars,
+    read_calendar_events,
+    select_calendar,
+)
+
+
+class TestGoogleCalendarAuthentication(unittest.TestCase):
+    def setUp(self):
+        self.temporary_directory = tempfile.TemporaryDirectory()
+        directory = Path(self.temporary_directory.name)
+        self.credentials_path = directory / "credentials.json"
+        self.token_path = directory / "token.json"
+
+    def tearDown(self):
+        self.temporary_directory.cleanup()
+
+    @patch("google_calendar.Credentials.from_authorized_user_file")
+    def test_uses_valid_saved_token(self, load_credentials):
+        self.token_path.write_text("{}", encoding="utf-8")
+        saved_credentials = Mock(valid=True)
+        load_credentials.return_value = saved_credentials
+
+        result = authenticate_google_calendar(
+            self.credentials_path, self.token_path
+        )
+
+        self.assertIs(result, saved_credentials)
+        load_credentials.assert_called_once_with(
+            self.token_path, CALENDAR_SCOPES
+        )
+
+    @patch("google_calendar.Request")
+    @patch("google_calendar.Credentials.from_authorized_user_file")
+    def test_refreshes_and_saves_expired_token(
+        self, load_credentials, request_class
+    ):
+        self.token_path.write_text("old token", encoding="utf-8")
+        saved_credentials = Mock(
+            valid=False, expired=True, refresh_token="refresh token"
+        )
+        saved_credentials.to_json.return_value = "refreshed token"
+        load_credentials.return_value = saved_credentials
+
+        result = authenticate_google_calendar(
+            self.credentials_path, self.token_path
+        )
+
+        self.assertIs(result, saved_credentials)
+        saved_credentials.refresh.assert_called_once_with(
+            request_class.return_value
+        )
+        self.assertEqual(
+            self.token_path.read_text(encoding="utf-8"), "refreshed token"
+        )
+
+    @patch("google_calendar.InstalledAppFlow.from_client_secrets_file")
+    @patch("google_calendar.Credentials.from_authorized_user_file")
+    def test_revoked_token_starts_fresh_sign_in(
+        self, load_credentials, create_flow
+    ):
+        self.credentials_path.write_text("{}", encoding="utf-8")
+        self.token_path.write_text("revoked token", encoding="utf-8")
+        revoked_credentials = Mock(
+            valid=False, expired=True, refresh_token="refresh token"
+        )
+        revoked_credentials.refresh.side_effect = RefreshError("revoked")
+        load_credentials.return_value = revoked_credentials
+        new_credentials = Mock()
+        new_credentials.to_json.return_value = "new token"
+        create_flow.return_value.run_local_server.return_value = new_credentials
+
+        result = authenticate_google_calendar(
+            self.credentials_path, self.token_path
+        )
+
+        self.assertIs(result, new_credentials)
+        create_flow.assert_called_once_with(
+            self.credentials_path, CALENDAR_SCOPES
+        )
+        create_flow.return_value.run_local_server.assert_called_once_with(port=0)
+        self.assertEqual(
+            self.token_path.read_text(encoding="utf-8"), "new token"
+        )
+
+    def test_missing_configuration_has_clear_error(self):
+        with self.assertRaisesRegex(
+            CalendarAuthenticationError, "Add credentials.json"
+        ):
+            authenticate_google_calendar(
+                self.credentials_path, self.token_path
+            )
+
+    @patch("google_calendar.build")
+    @patch("google_calendar.authenticate_google_calendar")
+    def test_builds_calendar_service(self, authenticate, build):
+        credentials = Mock()
+        authenticate.return_value = credentials
+        service = Mock()
+        build.return_value = service
+
+        result = build_google_calendar_service(
+            self.credentials_path, self.token_path
+        )
+
+        self.assertIs(result, service)
+        authenticate.assert_called_once_with(
+            self.credentials_path, self.token_path
+        )
+        build.assert_called_once_with(
+            "calendar", "v3", credentials=credentials, cache_discovery=False
+        )
+class TestGoogleCalendarReading(unittest.TestCase):
+    def test_lists_all_calendar_pages_and_permissions(self):
+        service = Mock()
+        list_request = service.calendarList.return_value.list
+        list_request.return_value.execute.side_effect = [
+            {
+                "items": [
+                    {
+                        "id": "primary@example.com",
+                        "summary": "Personal",
+                        "primary": True,
+                        "accessRole": "owner",
+                        "timeZone": "America/Vancouver",
+                    }
+                ],
+                "nextPageToken": "page-2",
+            },
+            {
+                "items": [
+                    {
+                        "id": "study-calendar",
+                        "summary": "Bayesian Study Planner",
+                        "accessRole": "writer",
+                        "timeZone": "America/Vancouver",
+                    },
+                    {
+                        "id": "holidays",
+                        "summary": "Holidays",
+                        "accessRole": "reader",
+                    },
+                ]
+            },
+        ]
+
+        calendars = list_calendars(service)
+
+        self.assertEqual(len(calendars), 3)
+        self.assertTrue(calendars[0]["primary"])
+        self.assertTrue(calendars[1]["writable"])
+        self.assertFalse(calendars[2]["writable"])
+        self.assertEqual(
+            get_selectable_calendars(calendars), [calendars[1]]
+        )
+        self.assertEqual(
+            [call.kwargs["pageToken"] for call in list_request.call_args_list],
+            [None, "page-2"],
+        )
+
+
+class TestGoogleCalendarEventCreation(unittest.TestCase):
+    def setUp(self):
+        self.service = Mock()
+        self.calendar = {
+            "id": "study-calendar",
+            "name": "Bayesian Study Planner",
+            "primary": False,
+            "writable": True,
+        }
+        self.proposal = {
+            "status": "unsaved",
+            "exam_title": "COSC 329 final",
+            "date": date(2026, 12, 9),
+            "action": "Light review",
+            "duration_minutes": 60,
+        }
+        self.exam = {
+            "title": "COSC 329 final",
+            "date": date(2026, 12, 13),
+            "time": time(14),
+        }
+        self.start = datetime(
+            2026, 12, 9, 15, 0,
+            tzinfo=ZoneInfo("America/Vancouver"),
+        )
+
+    def test_creates_event_and_returns_confirmed_identifier(self):
+        insert = self.service.events.return_value.insert
+        event_id = get_study_event_id(
+            self.calendar, self.proposal, self.exam, self.start
+        )
+        insert.return_value.execute.return_value = {
+            "id": event_id,
+            "htmlLink": "https://calendar.google.com/event-123",
+        }
+
+        saved = create_study_event(
+            self.service,
+            self.calendar,
+            self.proposal,
+            self.exam,
+            self.start,
+            "America/Vancouver",
+        )
+
+        self.assertEqual(saved["status"], "saved")
+        self.assertEqual(saved["event_id"], event_id)
+        self.assertEqual(saved["proposal_key"], event_id)
+        self.assertEqual(saved["exam_title"], "COSC 329 final")
+        self.assertEqual(saved["calendar_id"], "study-calendar")
+        self.assertEqual(saved["end"], datetime(
+            2026, 12, 9, 16, 0,
+            tzinfo=ZoneInfo("America/Vancouver"),
+        ))
+        event_body = insert.call_args.kwargs["body"]
+        self.assertEqual(event_body["id"], event_id)
+        self.assertEqual(
+            event_body["summary"], "Light review for COSC 329 final"
+        )
+        self.assertEqual(event_body["start"], {
+            "dateTime": self.start.isoformat(),
+            "timeZone": "America/Vancouver",
+        })
+        self.assertEqual(event_body["end"], {
+            "dateTime": saved["end"].isoformat(),
+            "timeZone": "America/Vancouver",
+        })
+        self.assertIn("2026-12-13 at 2:00 PM", event_body["description"])
+        self.assertEqual(
+            event_body["extendedProperties"]["private"]["source"],
+            "bayesian-study-planner",
+        )
+        self.assertEqual(
+            event_body["extendedProperties"]["private"]["proposalKey"],
+            event_id,
+        )
+
+    def test_repeated_save_returns_the_existing_event(self):
+        event_id = get_study_event_id(
+            self.calendar, self.proposal, self.exam, self.start
+        )
+        response = Mock(status=409, reason="Conflict")
+        conflict = HttpError(response, b'{"error": {"message": "exists"}}')
+        self.service.events.return_value.insert.return_value.execute.side_effect = conflict
+        self.service.events.return_value.get.return_value.execute.return_value = {
+            "id": event_id,
+            "htmlLink": "https://calendar.google.com/existing",
+            "extendedProperties": {
+                "private": {"proposalKey": event_id}
+            },
+        }
+
+        saved = create_study_event(
+            self.service,
+            self.calendar,
+            self.proposal,
+            self.exam,
+            self.start,
+            "America/Vancouver",
+        )
+
+        self.assertEqual(saved["status"], "already_saved")
+        self.assertEqual(saved["event_id"], event_id)
+        self.service.events.return_value.get.assert_called_once_with(
+            calendarId="study-calendar", eventId=event_id
+        )
+
+    def test_deterministic_identifier_changes_with_the_session(self):
+        first = get_study_event_id(
+            self.calendar, self.proposal, self.exam, self.start
+        )
+        same = get_study_event_id(
+            self.calendar, self.proposal, self.exam, self.start
+        )
+        later = get_study_event_id(
+            self.calendar,
+            self.proposal,
+            self.exam,
+            self.start.replace(hour=16),
+        )
+
+        self.assertEqual(first, same)
+        self.assertNotEqual(first, later)
+        self.assertRegex(first, r"^[a-v0-9]{43}$")
+
+    def test_requires_api_confirmation(self):
+        execute = self.service.events.return_value.insert.return_value.execute
+        execute.return_value = {}
+
+        with self.assertRaisesRegex(CalendarEventError, "did not confirm"):
+            create_study_event(
+                self.service,
+                self.calendar,
+                self.proposal,
+                self.exam,
+                self.start,
+                "America/Vancouver",
+            )
+
+    def test_rejects_primary_calendar_and_naive_time(self):
+        primary = {**self.calendar, "primary": True}
+        with self.assertRaisesRegex(CalendarSelectionError, "secondary"):
+            create_study_event(
+                self.service,
+                primary,
+                self.proposal,
+                self.exam,
+                self.start,
+                "America/Vancouver",
+            )
+
+        with self.assertRaisesRegex(CalendarEventError, "timezone"):
+            create_study_event(
+                self.service,
+                self.calendar,
+                self.proposal,
+                self.exam,
+                self.start.replace(tzinfo=None),
+                "America/Vancouver",
+            )
+
+
+class TestGoogleCalendarSelectionAndEventReading(unittest.TestCase):
+    def test_selection_rejects_primary_and_read_only_calendars(self):
+        calendars = [
+            {"id": "primary", "primary": True, "writable": True},
+            {"id": "read-only", "primary": False, "writable": False},
+            {"id": "study", "primary": False, "writable": True},
+        ]
+
+        self.assertEqual(
+            select_calendar(calendars, "study"), calendars[2]
+        )
+        with self.assertRaisesRegex(CalendarSelectionError, "primary"):
+            select_calendar(calendars, "primary")
+        with self.assertRaisesRegex(CalendarSelectionError, "can edit"):
+            select_calendar(calendars, "read-only")
+        with self.assertRaisesRegex(CalendarSelectionError, "not found"):
+            select_calendar(calendars, "missing")
+
+    def test_reads_timed_and_all_day_events_across_pages(self):
+        service = Mock()
+        list_request = service.events.return_value.list
+        list_request.return_value.execute.side_effect = [
+            {
+                "items": [
+                    {
+                        "id": "class-1",
+                        "summary": "COSC 329 class",
+                        "start": {"dateTime": "2026-12-09T14:00:00-08:00"},
+                        "end": {"dateTime": "2026-12-09T15:30:00-08:00"},
+                    }
+                ],
+                "nextPageToken": "page-2",
+            },
+            {
+                "items": [
+                    {
+                        "id": "holiday-1",
+                        "summary": "Study break",
+                        "start": {"date": "2026-12-10"},
+                        "end": {"date": "2026-12-11"},
+                    }
+                ]
+            },
+        ]
+        range_start = datetime(2026, 12, 7, tzinfo=timezone.utc)
+        range_end = datetime(2026, 12, 14, tzinfo=timezone.utc)
+
+        events = read_calendar_events(
+            service, "study-calendar", range_start, range_end
+        )
+
+        self.assertEqual(len(events), 2)
+        self.assertEqual(events[0]["title"], "COSC 329 class")
+        self.assertEqual(events[0]["start"].utcoffset().total_seconds(), -28800)
+        self.assertFalse(events[0]["all_day"])
+        self.assertEqual(events[1]["start"], date(2026, 12, 10))
+        self.assertEqual(events[1]["end"], date(2026, 12, 11))
+        self.assertTrue(events[1]["all_day"])
+        self.assertEqual(
+            [call.kwargs["pageToken"] for call in list_request.call_args_list],
+            [None, "page-2"],
+        )
+
+
+if __name__ == "__main__":
+    unittest.main()
