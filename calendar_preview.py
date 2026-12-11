@@ -1,6 +1,8 @@
 from datetime import datetime, time, timedelta
 from html import escape
 
+from calendar_plan import get_exam_key, get_saved_session_for_date
+
 
 START_HOUR = 0
 END_HOUR = 24
@@ -105,8 +107,10 @@ def build_calendar_events(
             "kind": "exam"
         })
     proposal_is_saved = any(
-        exam.get("title") == proposal.get("exam_title")
-        and (exam.get("calendar_event") or {}).get("event_id") in google_event_ids
+        get_exam_key(exam) == proposal.get("exam_key")
+        and (
+            get_saved_session_for_date(exam, proposal["date"]) or {}
+        ).get("event_id") in google_event_ids
         for exam in exams
     ) if proposal is not None else False
     if proposal is not None and not proposal_is_saved:

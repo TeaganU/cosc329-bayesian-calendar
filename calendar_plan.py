@@ -19,6 +19,27 @@ class CalendarConflictError(CalendarPlanError):
         super().__init__(f"This time overlaps with: {titles}.")
 
 
+def get_exam_key(exam):
+    # Distinguish exams even when they use the same course title
+    exam_date = exam.get("date")
+    exam_time = exam.get("time")
+    return "|".join([
+        exam["title"],
+        exam_date.isoformat() if exam_date else "",
+        exam_time.isoformat() if exam_time else "",
+        exam.get("time_zone", DEFAULT_TIME_ZONE),
+    ])
+
+
+def get_saved_session_for_date(exam, plan_date):
+    # Finalize only the study session saved for the current planning date
+    saved_event = exam.get("calendar_event")
+    if saved_event and saved_event.get("start"):
+        if saved_event["start"].date() == plan_date:
+            return saved_event
+    return None
+
+
 def create_calendar_proposal(
     exam, action, plan_date, start_time=DEFAULT_STUDY_START
 ):
@@ -28,6 +49,7 @@ def create_calendar_proposal(
     proposal = {
         "status": "unsaved",
         "exam_title": exam["title"],
+        "exam_key": get_exam_key(exam),
         "date": plan_date,
         "action": action,
         "duration_minutes": ACTION_MINUTES[action]

@@ -408,6 +408,23 @@ class TestApp(unittest.TestCase):
             event_id,
         )
 
+    def test_previous_day_session_does_not_block_a_new_proposal(self):
+        service, _ = self.create_mock_calendar_service()
+        app = self.create_connected_calendar_app(service)
+        self.save_exam_in_app(app)
+        app.button(key="recommend").click().run()
+        self.set_future_study_time(app, hours=2)
+        app.button(key="save_google_event").click().run()
+        saved_event = app.session_state["exams"][0]["calendar_event"]
+        saved_event["start"] -= timedelta(days=1)
+        saved_event["end"] -= timedelta(days=1)
+
+        app.button(key="recommend").click().run()
+
+        self.assertFalse(app.exception)
+        self.assertIsNotNone(app.session_state["calendar_proposal"])
+        self.assertIn("study_start_time", [widget.key for widget in app.time_input])
+
     def create_mock_calendar_service(self):
         service = Mock()
         created_events = []

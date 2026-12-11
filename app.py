@@ -9,6 +9,7 @@ from calendar_plan import (
     DEFAULT_STUDY_START,
     create_calendar_proposal,
     find_available_start_times,
+    get_saved_session_for_date,
     set_proposal_start,
     validate_proposal_timing,
 )
@@ -455,7 +456,7 @@ def render_google_calendar(exam, proposal, reference_date):
         except (CalendarWorkflowError, ValueError) as error:
             st.error(str(error))
 
-    saved_event = exam.get("calendar_event")
+    saved_event = get_saved_session_for_date(exam, reference_date)
     if saved_event:
         st.success("This study session is saved and no longer editable in the planner.")
         st.caption(f"Saved Google event ID: {saved_event['event_id']}")
@@ -522,7 +523,8 @@ def render_recommendation(exam, dirty):
             "action": action, "utilities": utilities
         }
         st.session_state.calendar_proposal = (
-            None if exam.get("calendar_event") else create_calendar_proposal(
+            None if get_saved_session_for_date(exam, today)
+            else create_calendar_proposal(
                 exam, action, today, st.session_state.study_start_time
             )
         )
@@ -549,8 +551,8 @@ def render_recommendation(exam, dirty):
         )
     else:
         proposal = st.session_state.calendar_proposal
-        if proposal is None and exam.get("calendar_event"):
-            saved_event = exam["calendar_event"]
+        saved_event = get_saved_session_for_date(exam, today)
+        if proposal is None and saved_event:
             st.caption("Status: Saved to Google Calendar")
             st.info(
                 f"Finalized time: {saved_event['start']:%I:%M %p} to "
