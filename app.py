@@ -502,6 +502,10 @@ def render_recommendation(exam, dirty):
     if exam is None:
         st.info("Save an exam to get started.")
         return
+    if "pending_study_start_time" in st.session_state:
+        st.session_state.study_start_time = st.session_state.pop(
+            "pending_study_start_time"
+        )
     today = date.today()
     st.write(f"Selected exam: {exam['title']}")
     st.caption(f"{exam['date']:%B %d, %Y} at {exam['time']:%H:%M}")
@@ -589,7 +593,7 @@ def render_recommendation(exam, dirty):
                 "replaced with a shorter action."
             )
     show_samples = st.toggle(
-        "Show sample calendar events", value=True, key="show_sample_calendar",
+        "Show sample calendar events", value=False, key="show_sample_calendar",
         help="Uses demonstration data only. It does not read or change Google Calendar."
     )
     if show_samples:
@@ -609,9 +613,10 @@ def render_recommendation(exam, dirty):
         st.session_state.exams, st.session_state.calendar_proposal,
         today, include_samples=show_samples, google_events=google_events
     )
-    st.markdown(
-        "**Week preview** · Sample · Google Calendar · Exam · Selected proposal"
-    )
+    preview_sources = ["Google Calendar", "Exam", "Selected proposal"]
+    if show_samples:
+        preview_sources.insert(0, "Sample")
+    st.markdown(f"**Week preview** · {' · '.join(preview_sources)}")
     proposal = st.session_state.calendar_proposal
     component_key = (
         f"week-calendar-{proposal['date']}-{proposal['exam_title']}-"
@@ -626,10 +631,7 @@ def render_recommendation(exam, dirty):
             int(dragged_minutes) // 60, int(dragged_minutes) % 60
         )
         if dragged_time != st.session_state.study_start_time:
-            st.session_state.study_start_time = dragged_time
-            st.session_state.calendar_proposal = set_proposal_start(
-                proposal, dragged_time, exam["time_zone"]
-            )
+            st.session_state.pending_study_start_time = dragged_time
             st.rerun()
 
 

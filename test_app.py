@@ -215,6 +215,34 @@ class TestApp(unittest.TestCase):
         self.assertEqual(proposal["start"].time(), time(16, 30))
         self.assertEqual(proposal["end"].time(), time(17, 30))
 
+    def test_dragged_time_is_applied_before_the_time_widget_renders(self):
+        self.app.radio(key="bayes_answer").set_value("incorrect")
+        self.app.radio(key="clustering_answer").set_value("correct")
+        self.app.radio(key="utility_answer").set_value("not_sure")
+        self.save_exam()
+        self.app.button(key="recommend").click().run()
+
+        self.app.session_state["pending_study_start_time"] = time(16, 45)
+        self.app.run()
+
+        proposal = self.app.session_state["calendar_proposal"]
+        self.assertFalse(self.app.exception)
+        self.assertEqual(
+            self.app.time_input(key="study_start_time").value, time(16, 45)
+        )
+        self.assertEqual(proposal["start"].time(), time(16, 45))
+        self.assertEqual(proposal["end"].time(), time(17, 45))
+        self.assertNotIn("pending_study_start_time", self.app.session_state)
+
+    def test_sample_calendar_events_are_hidden_by_default(self):
+        self.app.radio(key="bayes_answer").set_value("incorrect")
+        self.app.radio(key="clustering_answer").set_value("correct")
+        self.app.radio(key="utility_answer").set_value("not_sure")
+        self.save_exam()
+        self.app.button(key="recommend").click().run()
+
+        self.assertFalse(self.app.session_state["show_sample_calendar"])
+
     def test_rest_creates_no_calendar_proposal(self):
         self.save_exam()
         self.app.button(key="recommend").click().run()

@@ -53,7 +53,7 @@ class TestCalendarPreview(unittest.TestCase):
         self.assertIn("planner-hour-line", calendar)
         self.assertIn("12 AM", calendar)
         self.assertIn("11 PM", calendar)
-        self.assertIn("viewport.scrollTop = 372", calendar)
+        self.assertIn("viewport.scrollTop = 560", calendar)
         self.assertIn('tabindex="0"', calendar)
 
     def test_proposal_block_uses_action_duration(self):
@@ -126,6 +126,10 @@ class TestCalendarPreview(unittest.TestCase):
             [self.exam], self.proposal, self.today, include_samples=False
         )
         self.assertEqual([event["kind"] for event in events], ["exam", "proposal"])
+
+    def test_calendar_without_proposal_starts_near_eight_am(self):
+        calendar = build_week_calendar_html([], self.today)
+        self.assertIn("viewport.scrollTop = 372", calendar)
 
     def test_google_events_are_added_to_the_preview(self):
         zone = ZoneInfo("America/Vancouver")

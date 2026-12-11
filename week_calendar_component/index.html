@@ -28,7 +28,8 @@
         calendar.innerHTML = event.data.args.calendar_html;
         calendar.querySelectorAll("script").forEach(oldScript => {
           const script = document.createElement("script");
-          script.textContent = oldScript.textContent;
+          // Give every render its own scope so declarations can be reused.
+          script.textContent = `(() => {\n${oldScript.textContent}\n})();`;
           oldScript.replaceWith(script);
         });
         send("streamlit:setFrameHeight", {height: 680});
