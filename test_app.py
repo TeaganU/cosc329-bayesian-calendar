@@ -340,6 +340,23 @@ class TestApp(unittest.TestCase):
             success_messages
         )
 
+    def test_recommendation_uses_charts_and_shows_calendar_before_details(self):
+        self.app.radio(key="bayes_answer").set_value("incorrect")
+        self.app.radio(key="clustering_answer").set_value("correct")
+        self.app.radio(key="utility_answer").set_value("not_sure")
+        self.save_exam()
+        self.app.button(key="recommend").click().run()
+
+        self.assertEqual(len(self.app.get("vega_lite_chart")), 4)
+        markdown = [element.value for element in self.app.markdown]
+        self.assertLess(
+            markdown.index("#### Calendar plan"),
+            markdown.index("#### Why this recommendation"),
+        )
+        self.assertEqual(
+            self.app.expander[0].label, "Technical calculation details"
+        )
+
     def test_variable_details_show_evidence_and_inference(self):
         self.save_exam()
         variables = self.app.selectbox(key="variable_detail")
