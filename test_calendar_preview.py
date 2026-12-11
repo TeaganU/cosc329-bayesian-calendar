@@ -155,6 +155,40 @@ class TestCalendarPreview(unittest.TestCase):
         self.assertEqual(events[0]["end"], time(11, 30))
         self.assertEqual(events[1]["meta"], "Google Calendar · All day")
 
+    def test_saved_exam_is_not_repeated_beside_its_google_event(self):
+        zone = ZoneInfo("America/Vancouver")
+        self.exam["exam_calendar_event"] = {"event_id": "exam-1"}
+        google_events = [{
+            "id": "exam-1", "title": "COSC 329 final exam", "all_day": False,
+            "start": datetime(2026, 12, 4, 14, tzinfo=zone),
+            "end": datetime(2026, 12, 4, 16, tzinfo=zone),
+        }]
+
+        events = build_calendar_events(
+            [self.exam], None, self.today, include_samples=False,
+            google_events=google_events
+        )
+
+        self.assertEqual([event["kind"] for event in events], ["google"])
+
+    def test_saved_study_session_replaces_the_draggable_proposal(self):
+        zone = ZoneInfo("America/Vancouver")
+        self.exam["calendar_event"] = {"event_id": "study-1"}
+        google_events = [{
+            "id": "study-1", "title": "Light review for COSC 329 final",
+            "all_day": False,
+            "start": datetime(2026, 12, 2, 15, tzinfo=zone),
+            "end": datetime(2026, 12, 2, 16, tzinfo=zone),
+        }]
+
+        events = build_calendar_events(
+            [self.exam], self.proposal, self.today, include_samples=False,
+            google_events=google_events
+        )
+
+        self.assertEqual([event["kind"] for event in events], ["google", "exam"])
+        self.assertFalse(any(event["kind"] == "proposal" for event in events))
+
 
 if __name__ == "__main__":
     unittest.main()
