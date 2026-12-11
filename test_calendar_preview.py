@@ -173,6 +173,30 @@ class TestCalendarPreview(unittest.TestCase):
 
         self.assertEqual([event["kind"] for event in events], ["google"])
 
+    def test_linked_calendar_exam_is_not_repeated_and_is_selectable(self):
+        zone = ZoneInfo("America/Vancouver")
+        self.exam["source_calendar_event"] = {
+            "event_id": "existing-exam", "calendar_id": "primary"
+        }
+        google_events = [{
+            "id": "existing-exam", "calendar_id": "primary",
+            "calendar_name": "Personal", "title": "COSC 329 final",
+            "all_day": False,
+            "start": datetime(2026, 12, 4, 14, tzinfo=zone),
+            "end": datetime(2026, 12, 4, 16, tzinfo=zone),
+        }]
+
+        events = build_calendar_events(
+            [self.exam], None, self.today, include_samples=False,
+            google_events=google_events
+        )
+        calendar = build_week_calendar_html(events, self.today)
+
+        self.assertEqual([event["kind"] for event in events], ["google"])
+        self.assertIn('data-event-id="existing-exam"', calendar)
+        self.assertIn('data-calendar-id="primary"', calendar)
+        self.assertIn("window.plannerSelectEvent", calendar)
+
     def test_saved_study_session_replaces_the_draggable_proposal(self):
         zone = ZoneInfo("America/Vancouver")
         self.exam["calendar_event"] = {

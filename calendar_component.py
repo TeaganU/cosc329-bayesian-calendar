@@ -10,5 +10,5 @@ _week_calendar = components.declare_component(
 
 
 def render_week_calendar(calendar_html, key):
-    """Render the calendar and return a dragged start time in minutes."""
+    """Render the calendar and return a drag or event-selection message."""
     return _week_calendar(calendar_html=calendar_html, key=key, default=None)

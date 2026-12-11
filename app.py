@@ -21,13 +21,14 @@ from calendar_workflow import (
     save_new_session,
 )
 from decision import ACTION_MINUTES, get_meu_action
+from exam_dates import DEFAULT_TIME_ZONE
 from exams import STRESS_STATES, create_exam, get_exam_evidence
 from google_calendar import (
     CalendarAuthenticationError,
     build_google_calendar_service,
     get_selectable_calendars,
     list_calendars,
-    read_calendar_events,
+    read_calendar_events_for_calendars,
     select_calendar,
 )
 from model import build_model, infer_difficulties, infer_student
@@ -190,9 +191,24 @@ def initialize_session():
         st.session_state.calendar_proposal = None
     if "google_calendar_service" not in st.session_state:
         st.session_state.google_calendar_service = None
+    if "google_calendars" not in st.session_state:
         st.session_state.google_calendars = []
+    if "google_calendar_id" not in st.session_state:
         st.session_state.google_calendar_id = None
+    if "google_availability_calendar_ids" not in st.session_state:
+        st.session_state.google_availability_calendar_ids = [
+            calendar["id"] for calendar in st.session_state.google_calendars
+        ]
+    if "google_calendar_events" not in st.session_state:
         st.session_state.google_calendar_events = []
+    if "show_exam_calendar" not in st.session_state:
+        st.session_state.show_exam_calendar = False
+    if "calendar_browser_date" not in st.session_state:
+        st.session_state.calendar_browser_date = date.today()
+    if "pending_calendar_exam_event" not in st.session_state:
+        st.session_state.pending_calendar_exam_event = None
+    if "exam_source_event" not in st.session_state:
+        st.session_state.exam_source_event = None
     if "calendar_component_revision" not in st.session_state:
         st.session_state.calendar_component_revision = 0
     if "pending_selection" in st.session_state:
@@ -215,6 +231,7 @@ def load_selected_exam():
     for question in CHECK_IN_QUESTIONS:
         st.session_state[question["key"]] = evidence.get(question["variable"])
     st.session_state.stress = evidence.get("CurrentStress", "medium")
+    st.session_state.exam_source_event = exam.get("source_calendar_event")
     st.session_state.recommendation = None
     st.session_state.calendar_proposal = None
     st.session_state.study_start_time = DEFAULT_STUDY_START
@@ -280,6 +297,16 @@ def render_demo_scenarios():
 
 
 def render_exam_form():
+    source_event = st.session_state.exam_source_event
+    if source_event:
+        st.info(
+            f"Linked to the existing Google Calendar event: "
+            f"{source_event['title']}. The planner will not duplicate or edit it."
+        )
+        if source_event.get("all_day"):
+            st.caption(
+                "This was an all-day event. Confirm the exam start time below."
+            )
     title = st.text_input("Exam name", placeholder="e.g. COSC 329 final", key="exam_title")
     date_column, time_column = st.columns(2)
     with date_column:
@@ -311,6 +338,8 @@ def render_exam_form():
     error_message = None
     try:
         exam = create_exam(title, exam_date, exam_time, student_evidence)
+        if source_event:
+            exam["source_calendar_event"] = source_event.copy()
     except ValueError as error:
         exam = None
         error_message = str(error)
@@ -319,6 +348,8 @@ def render_exam_form():
             "title", "date", "time", "time_zone", "student_evidence"
         ]
     }
+    if saved_inputs is not None and saved.get("source_calendar_event"):
+        saved_inputs["source_calendar_event"] = saved["source_calendar_event"]
     dirty = exam is None or exam != saved_inputs
     if dirty:
         st.session_state.recommendation = None
@@ -357,62 +388,286 @@ def get_calendar_range(reference_date, time_zone):
     return range_start, range_start + timedelta(days=7)
 
 
+def get_availability_calendar_ids():
+    # Always include the calendar where the planner writes new sessions
+    available_ids = {
+        calendar["id"] for calendar in st.session_state.google_calendars
+    }
+    calendar_ids = [
+        calendar_id
+        for calendar_id in st.session_state.google_availability_calendar_ids
+        if calendar_id in available_ids
+    ]
+    write_calendar_id = st.session_state.google_calendar_id
+    if write_calendar_id and write_calendar_id not in calendar_ids:
+        calendar_ids.append(write_calendar_id)
+    return calendar_ids
+
+
+def read_availability_events(reference_date, time_zone):
+    # Read the selected calendars used to avoid scheduling conflicts
+    service = st.session_state.google_calendar_service
+    if service is None:
+        return []
+    range_start, range_end = get_calendar_range(reference_date, time_zone)
+    return read_calendar_events_for_calendars(
+        service,
+        st.session_state.google_calendars,
+        get_availability_calendar_ids(),
+        range_start,
+        range_end,
+    )
+
+
+def calendar_event_is_future(event):
+    if event["all_day"]:
+        return event["start"] >= date.today()
+    return event["end"] > datetime.now(event["end"].tzinfo)
+
+
+def use_calendar_event_as_exam():
+    # Load a selected Google event into the normal exam form
+    event = st.session_state.pending_calendar_exam_event
+    if event is None:
+        return
+    existing = next(
+        (
+            index for index, exam in enumerate(st.session_state.exams)
+            if exam.get("source_calendar_event", {}).get("event_id") == event["id"]
+            and exam.get("source_calendar_event", {}).get("calendar_id")
+            == event.get("calendar_id")
+        ),
+        None,
+    )
+    if existing is not None:
+        st.session_state.pending_selection = existing
+        st.session_state.pending_view = "Exam details"
+        st.session_state.calendar_import_message = (
+            "That calendar event is already linked to this exam."
+        )
+    else:
+        st.session_state.selected_exam = None
+        load_selected_exam()
+        if event["all_day"]:
+            exam_date = event["start"]
+            exam_time = time(9)
+        else:
+            local_start = event["start"].astimezone(ZoneInfo(DEFAULT_TIME_ZONE))
+            exam_date = local_start.date()
+            exam_time = local_start.time().replace(tzinfo=None)
+        source_event = {
+            "event_id": event["id"],
+            "calendar_id": event.get("calendar_id"),
+            "title": event["title"],
+            "start": event["start"],
+            "end": event["end"],
+            "all_day": event["all_day"],
+            "html_link": event.get("html_link"),
+        }
+        st.session_state.exam_title = event["title"]
+        st.session_state.exam_date = exam_date
+        st.session_state.exam_time = exam_time
+        st.session_state.exam_source_event = source_event
+        st.session_state.active_tab = "Exam details"
+        st.session_state.calendar_import_message = (
+            "Exam details loaded from Google Calendar. Complete the check-in to continue."
+        )
+    st.session_state.pending_calendar_exam_event = None
+    st.session_state.show_exam_calendar = False
+
+
+def render_calendar_exam_picker():
+    st.markdown("#### Choose an exam event")
+    st.caption(
+        "Click a future event in the week view, or choose it from the list. "
+        "Nothing in Google Calendar is changed."
+    )
+    reference_date = st.date_input(
+        "Week containing", key="calendar_browser_date", format="DD/MM/YYYY"
+    )
+    try:
+        events = read_availability_events(reference_date, DEFAULT_TIME_ZONE)
+    except (GoogleAuthError, HttpError, OSError, CalendarAuthenticationError) as error:
+        st.error(f"Google Calendar could not be read: {error}")
+        return
+    future_events = [event for event in events if calendar_event_is_future(event)]
+    event_keys = {
+        f"{event.get('calendar_id', '')}|{event['id']}": event
+        for event in future_events
+    }
+    selected_key = st.selectbox(
+        "Upcoming event in this week",
+        [None, *event_keys],
+        format_func=lambda key: "Choose an event" if key is None else (
+            f"{event_keys[key]['title']} · "
+            f"{event_keys[key]['start']:%a, %b %d}"
+        ),
+        key="calendar_exam_event_choice",
+    )
+    if st.button(
+        "Select event", key="select_calendar_exam_event",
+        disabled=selected_key is None
+    ):
+        st.session_state.pending_calendar_exam_event = event_keys[selected_key]
+        st.rerun()
+
+    pending = st.session_state.pending_calendar_exam_event
+    if pending is not None:
+        if pending["all_day"]:
+            when = f"{pending['start']:%A, %B %d, %Y} · All day"
+        else:
+            local_start = pending["start"].astimezone(ZoneInfo(DEFAULT_TIME_ZONE))
+            when = f"{local_start:%A, %B %d, %Y at %I:%M %p}"
+        with st.container(border=True):
+            st.markdown(f"**Use {pending['title']} as the exam?**")
+            st.caption(when)
+            confirm, cancel = st.columns(2)
+            with confirm:
+                st.button(
+                    "Use as exam", key="use_calendar_exam", type="primary",
+                    on_click=use_calendar_event_as_exam, width="stretch"
+                )
+            with cancel:
+                st.button(
+                    "Cancel", key="cancel_calendar_exam", width="stretch",
+                    on_click=lambda: st.session_state.update(
+                        pending_calendar_exam_event=None
+                    ),
+                )
+
+    picker_events = build_calendar_events(
+        [], None, reference_date, include_samples=False, google_events=events
+    )
+    component_value = render_week_calendar(
+        build_week_calendar_html(picker_events, reference_date),
+        f"exam-picker-{reference_date}-r{st.session_state.calendar_component_revision}",
+    )
+    if (
+        isinstance(component_value, dict)
+        and component_value.get("type") == "calendar_event"
+    ):
+        selected_event = next(
+            (
+                event for event in future_events
+                if event["id"] == component_value.get("id")
+                and (event.get("calendar_id") or "")
+                == component_value.get("calendar_id", "")
+            ),
+            None,
+        )
+        if selected_event is not None:
+            st.session_state.pending_calendar_exam_event = selected_event
+            st.session_state.calendar_component_revision += 1
+            st.rerun()
+
+
+def render_google_calendar_setup():
+    with st.container(border=True):
+        st.markdown("### Google Calendar")
+        st.caption(
+            "Optional. Read selected calendars for availability and write only "
+            "to a separate study-plan calendar."
+        )
+        service = st.session_state.google_calendar_service
+        if service is None:
+            if st.button("Connect Google Calendar", key="connect_google_calendar"):
+                try:
+                    service = build_google_calendar_service()
+                    calendars = list_calendars(service)
+                    writable = get_selectable_calendars(calendars)
+                    if not writable:
+                        raise CalendarAuthenticationError(
+                            "Create a separate writable Google calendar first, then reconnect."
+                        )
+                    st.session_state.google_calendar_service = service
+                    st.session_state.google_calendars = calendars
+                    st.session_state.google_calendar_id = writable[0]["id"]
+                    st.session_state.google_availability_calendar_ids = [
+                        calendar["id"] for calendar in calendars
+                    ]
+                    st.session_state.calendar_component_revision += 1
+                    st.rerun()
+                except (
+                    CalendarAuthenticationError, GoogleAuthError, HttpError, OSError
+                ) as error:
+                    st.error(str(error))
+            return
+
+        calendars = st.session_state.google_calendars
+        writable = get_selectable_calendars(calendars)
+        writable_ids = [calendar["id"] for calendar in writable]
+        if st.session_state.google_calendar_id not in writable_ids:
+            st.session_state.google_calendar_id = writable_ids[0]
+        st.selectbox(
+            "Calendar used to save study sessions",
+            writable_ids,
+            key="google_calendar_id",
+            format_func=lambda value: next(
+                calendar["name"] for calendar in writable
+                if calendar["id"] == value
+            ),
+        )
+        calendar_ids = [calendar["id"] for calendar in calendars]
+        st.multiselect(
+            "Calendars used to check availability",
+            calendar_ids,
+            key="google_availability_calendar_ids",
+            format_func=lambda value: next(
+                calendar["name"] for calendar in calendars
+                if calendar["id"] == value
+            ),
+            help="Events are read to avoid conflicts. They are never edited or deleted.",
+        )
+        controls = st.columns(2)
+        with controls[0]:
+            if st.button(
+                "Choose exam from calendar", key="show_exam_calendar_button",
+                width="stretch"
+            ):
+                st.session_state.show_exam_calendar = not st.session_state.show_exam_calendar
+                st.rerun()
+        with controls[1]:
+            st.button(
+                "Disconnect", key="disconnect_google_calendar",
+                on_click=clear_google_calendar_connection, width="stretch"
+            )
+        if st.session_state.show_exam_calendar:
+            render_calendar_exam_picker()
+
+
 def clear_google_calendar_connection():
     # Return the interface to its disconnected state
     st.session_state.google_calendar_service = None
     st.session_state.google_calendars = []
     st.session_state.google_calendar_id = None
+    st.session_state.google_availability_calendar_ids = []
     st.session_state.google_calendar_events = []
+    st.session_state.show_exam_calendar = False
+    st.session_state.pending_calendar_exam_event = None
     st.session_state.calendar_component_revision += 1
 
 
 def render_google_calendar(exam, proposal, reference_date):
     st.markdown("##### Google Calendar")
     st.caption(
-        "Optional. Only writable secondary calendars are available. Your primary "
-        "calendar is never offered for study-plan changes."
+        "Availability is read from the calendars selected above. New study events "
+        "are saved only to the study-plan calendar."
     )
     service = st.session_state.google_calendar_service
     if service is None:
-        if st.button("Connect Google Calendar", key="connect_google_calendar"):
-            try:
-                service = build_google_calendar_service()
-                calendars = get_selectable_calendars(list_calendars(service))
-                if not calendars:
-                    raise CalendarAuthenticationError(
-                        "Create a separate writable Google calendar first, then reconnect."
-                    )
-                st.session_state.google_calendar_service = service
-                st.session_state.google_calendars = calendars
-                st.session_state.google_calendar_id = calendars[0]["id"]
-                st.session_state.calendar_component_revision += 1
-                st.rerun()
-            except (
-                CalendarAuthenticationError, GoogleAuthError, HttpError, OSError
-            ) as error:
-                st.error(str(error))
+        st.info("Connect Google Calendar at the top of the page to check availability.")
         return []
 
     calendars = st.session_state.google_calendars
-    calendar_ids = [calendar["id"] for calendar in calendars]
-    if st.session_state.google_calendar_id not in calendar_ids:
-        st.session_state.google_calendar_id = calendar_ids[0]
-    calendar_id = st.selectbox(
-        "Study-plan calendar",
-        calendar_ids,
-        key="google_calendar_id",
-        format_func=lambda value: next(
-            calendar["name"] for calendar in calendars
-            if calendar["id"] == value
-        ),
-    )
+    calendar_id = st.session_state.google_calendar_id
     calendar = select_calendar(calendars, calendar_id)
     range_start, range_end = get_calendar_range(
         reference_date, exam["time_zone"]
     )
     try:
-        calendar_events = read_calendar_events(
-            service, calendar_id, range_start, range_end
+        calendar_events = read_calendar_events_for_calendars(
+            service, calendars, get_availability_calendar_ids(),
+            range_start, range_end
         )
         st.session_state.google_calendar_events = calendar_events
     except (GoogleAuthError, HttpError, OSError, CalendarAuthenticationError):
@@ -427,12 +682,22 @@ def render_google_calendar(exam, proposal, reference_date):
     if "calendar_success" in st.session_state:
         st.success(st.session_state.pop("calendar_success"))
 
+    source_exam_event = exam.get("source_calendar_event")
     saved_exam_event = exam.get("exam_calendar_event")
     exam_wrong_calendar = (
         saved_exam_event is not None
         and saved_exam_event["calendar_id"] != calendar["id"]
     )
-    if saved_exam_event:
+    if source_exam_event:
+        st.success(
+            "This exam is linked to an existing Google Calendar event. "
+            "The planner will not create a duplicate."
+        )
+        if source_exam_event.get("html_link"):
+            st.link_button(
+                "Open exam event", source_exam_event["html_link"]
+            )
+    elif saved_exam_event:
         st.caption(f"Exam event ID: {saved_exam_event['event_id']}")
         if saved_exam_event.get("html_link"):
             st.link_button(
@@ -447,7 +712,7 @@ def render_google_calendar(exam, proposal, reference_date):
         "Update exam in Google Calendar"
         if saved_exam_event else "Add exam to Google Calendar"
     )
-    if st.button(
+    if source_exam_event is None and st.button(
         exam_button_label, key="save_google_exam", disabled=exam_wrong_calendar
     ):
         try:
@@ -641,9 +906,16 @@ def render_recommendation(exam, dirty):
         if proposal
         else f"week-calendar-static-r{st.session_state.calendar_component_revision}"
     )
-    dragged_minutes = render_week_calendar(
+    component_value = render_week_calendar(
         build_week_calendar_html(calendar_events, today), component_key
     )
+    dragged_minutes = None
+    if isinstance(component_value, dict):
+        if component_value.get("type") == "study_start":
+            dragged_minutes = component_value.get("minutes")
+    elif isinstance(component_value, (int, float)):
+        # Accept values from calendar components opened before this update.
+        dragged_minutes = component_value
     if proposal is not None and dragged_minutes is not None:
         dragged_time = time(
             int(dragged_minutes) // 60, int(dragged_minutes) % 60
@@ -804,6 +1076,9 @@ def main():
     initialize_session()
     st.title("Bayesian Study Planner")
     st.write("Choose a study action based on your understanding, exam date, and stress.")
+    render_google_calendar_setup()
+    if "calendar_import_message" in st.session_state:
+        st.success(st.session_state.pop("calendar_import_message"))
     render_demo_scenarios()
     saved_exams, add_exam = st.columns([3, 1], vertical_alignment="bottom")
     with saved_exams:

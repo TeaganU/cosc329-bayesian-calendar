@@ -12,6 +12,14 @@ class TestCalendarComponent(unittest.TestCase):
         self.assertIn("${oldScript.textContent}", component)
         self.assertIn("})();`;", component)
 
+    def test_component_returns_typed_calendar_actions(self):
+        component = Path(__file__).with_name(
+            "week_calendar_component"
+        ).joinpath("index.html").read_text(encoding="utf-8")
+
+        self.assertIn('type: "study_start"', component)
+        self.assertIn('type: "calendar_event"', component)
+
 
 if __name__ == "__main__":
     unittest.main()

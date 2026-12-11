@@ -449,6 +449,40 @@ class TestApp(unittest.TestCase):
         self.assertIsNotNone(app.session_state["calendar_proposal"])
         self.assertIn("study_start_time", [widget.key for widget in app.time_input])
 
+    def test_existing_calendar_event_populates_exam_without_duplicate_button(self):
+        service, _ = self.create_mock_calendar_service()
+        app = self.create_connected_calendar_app(service)
+        zone = ZoneInfo("America/Vancouver")
+        event_start = datetime.combine(
+            date.today() + timedelta(days=4), time(14), tzinfo=zone
+        )
+        event = {
+            "id": "existing-exam", "title": "COSC 329 final",
+            "start": event_start, "end": event_start + timedelta(hours=2),
+            "all_day": False, "busy": True,
+            "calendar_id": "study-calendar",
+            "calendar_name": "Bayesian Study Planner",
+            "html_link": "https://calendar.google.com/existing-exam",
+        }
+        app.session_state["show_exam_calendar"] = True
+        app.session_state["pending_calendar_exam_event"] = event
+        app.run()
+
+        app.button(key="use_calendar_exam").click().run()
+
+        self.assertEqual(app.text_input(key="exam_title").value, "COSC 329 final")
+        self.assertEqual(app.date_input(key="exam_date").value, event_start.date())
+        self.assertEqual(app.time_input(key="exam_time").value, time(14))
+        for key in ["bayes_answer", "clustering_answer", "utility_answer"]:
+            app.radio(key=key).set_value("correct")
+        app.button(key="save_exam").click().run()
+        saved = app.session_state["exams"][0]
+        self.assertEqual(
+            saved["source_calendar_event"]["event_id"], "existing-exam"
+        )
+        app.button(key="recommend").click().run()
+        self.assertNotIn("save_google_exam", [button.key for button in app.button])
+
     def create_mock_calendar_service(self):
         service = Mock()
         created_events = []

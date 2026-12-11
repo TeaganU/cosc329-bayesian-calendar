@@ -76,6 +76,9 @@ def build_calendar_events(
     events = get_sample_events(reference_date) if include_samples else []
     google_events = google_events or []
     google_event_ids = {event["id"] for event in google_events}
+    google_event_keys = {
+        (event.get("calendar_id"), event["id"]) for event in google_events
+    }
     for event in google_events:
         if event["all_day"]:
             event_date = event["start"]
@@ -87,6 +90,10 @@ def build_calendar_events(
             start = event["start"].time()
             end = event["end"].time()
             meta = "Google Calendar"
+        if event.get("calendar_name"):
+            meta = f"{event['calendar_name']} · " + (
+                "All day" if event["all_day"] else "Google Calendar"
+            )
         events.append({
             "date": event_date,
             "start": start,
@@ -94,10 +101,26 @@ def build_calendar_events(
             "title": event["title"],
             "meta": meta,
             "kind": "google",
+            "source_id": event["id"],
+            "source_calendar_id": event.get("calendar_id"),
         })
     for exam in exams:
         saved_exam = exam.get("exam_calendar_event")
-        if saved_exam and saved_exam.get("event_id") in google_event_ids:
+        source_exam = exam.get("source_calendar_event")
+        linked_event_id = (
+            (saved_exam or {}).get("event_id")
+            or (source_exam or {}).get("event_id")
+        )
+        linked_calendar_id = (
+            (saved_exam or {}).get("calendar_id")
+            or (source_exam or {}).get("calendar_id")
+        )
+        linked_event_is_visible = (
+            (linked_calendar_id, linked_event_id) in google_event_keys
+            if linked_calendar_id
+            else linked_event_id in google_event_ids
+        )
+        if linked_event_is_visible:
             continue
         events.append({
             "date": exam["date"],
@@ -256,9 +279,9 @@ def build_week_calendar_html(events, reference_date, current_datetime=None):
         tooltip = f'{format_event_time(event)} — {event["title"]}'
         if meta:
             tooltip += f' — {meta}'
-        drag_attributes = ""
+        interaction_attributes = ""
         if event["kind"] == "proposal":
-            drag_attributes = (
+            interaction_attributes = (
                 ' data-draggable="true" tabindex="0" role="button"'
                 f' data-duration-minutes="{item["end_minutes"] - item["start_minutes"]}"'
                 f' data-day-left="{item["day_index"] * day_width:.6f}"'
@@ -266,12 +289,19 @@ def build_week_calendar_html(events, reference_date, current_datetime=None):
                 f' aria-label="{escape(tooltip)}. Drag vertically or use arrow keys '
                 'to change the preview time."'
             )
+        elif event["kind"] == "google" and event.get("source_id"):
+            interaction_attributes = (
+                ' data-selectable-event="true" tabindex="0" role="button"'
+                f' data-event-id="{escape(event["source_id"])}"'
+                f' data-calendar-id="{escape(event.get("source_calendar_id") or "")}"'
+                f' aria-label="{escape(tooltip)}. Select this calendar event."'
+            )
         event_blocks.append(
             f'<div class="planner-event {escape(event["kind"])}" '
             f'title="{escape(tooltip)}" '
             f'data-day-index="{item["day_index"]}" '
             f'data-start-minutes="{item["start_minutes"]}" '
-            f'data-end-minutes="{item["end_minutes"]}"{drag_attributes} '
+            f'data-end-minutes="{item["end_minutes"]}"{interaction_attributes} '
             f'style="top:{item["top"]:.2f}px;height:{item["height"]:.2f}px;'
             f'left:calc({left:.6f}% + 3px);width:calc({width:.6f}% - 6px)">'
             f'<div class="planner-time">{escape(format_event_time(event))}</div>'
@@ -385,6 +415,14 @@ def build_week_calendar_html(events, reference_date, current_datetime=None):
             overflow: hidden;
         }}
         .planner-event.exam {{ border-left-color: #DC2626; background: #FEF2F2; }}
+        .planner-event.google[data-selectable-event="true"] {{ cursor: pointer; }}
+        .planner-event.google[data-selectable-event="true"]:hover {{
+            background: #E2E8F0;
+        }}
+        .planner-event.google[data-selectable-event="true"]:focus-visible {{
+            outline: 3px solid rgba(37, 99, 235, 0.3);
+            outline-offset: 2px;
+        }}
         .planner-event.proposal {{
             border: 2px dashed #0F766E;
             background: #ECFDF5;
@@ -460,6 +498,22 @@ def build_week_calendar_html(events, reference_date, current_datetime=None):
         const proposal = document.querySelector(
             '.planner-event.proposal[data-draggable="true"]'
         );
+        document.querySelectorAll(
+            '.planner-event.google[data-selectable-event="true"]'
+        ).forEach(event => {{
+            function selectEvent() {{
+                window.plannerSelectEvent({{
+                    id: event.dataset.eventId,
+                    calendar_id: event.dataset.calendarId,
+                }});
+            }}
+            event.addEventListener('click', selectEvent);
+            event.addEventListener('keydown', keyEvent => {{
+                if (!['Enter', ' '].includes(keyEvent.key)) return;
+                keyEvent.preventDefault();
+                selectEvent();
+            }});
+        }});
         if (proposal) {{
             const snapMinutes = 15;
             const dayStart = {START_HOUR * 60};
