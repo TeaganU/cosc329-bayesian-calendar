@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <style>
+    html, body, #calendar { margin: 0; width: 100%; min-height: 680px; }
+  </style>
+</head>
+<body>
+  <div id="calendar" aria-label="Weekly study calendar"></div>
+  <script>
+    const calendar = document.getElementById("calendar");
+
+    function send(type, data = {}) {
+      window.parent.postMessage({
+        isStreamlitMessage: true,
+        type,
+        ...data,
+      }, "*");
+    }
+
+    window.plannerSelectStart = minutes => {
+      send("streamlit:setComponentValue", {value: minutes, dataType: "json"});
+    };
+
+    window.addEventListener("message", event => {
+      if (event.data?.type === "streamlit:render") {
+        calendar.innerHTML = event.data.args.calendar_html;
+        calendar.querySelectorAll("script").forEach(oldScript => {
+          const script = document.createElement("script");
+          // Give every render its own scope so declarations can be reused.
+          script.textContent = `(() => {\n${oldScript.textContent}\n})();`;
+          oldScript.replaceWith(script);
+        });
+        send("streamlit:setFrameHeight", {height: 680});
+      }
+    });
+
+    send("streamlit:componentReady", {apiVersion: 1});
+  </script>
+</body>
+</html>

@@ -12,9 +12,11 @@ from calendar_plan import (
     set_proposal_start,
     validate_proposal_timing,
 )
+from calendar_component import render_week_calendar
 from calendar_preview import build_calendar_events, build_week_calendar_html
 from calendar_workflow import (
     CalendarWorkflowError,
+    save_exam_to_calendar,
     save_new_session,
     update_and_refresh_session,
 )
@@ -191,6 +193,8 @@ def initialize_session():
         st.session_state.google_calendars = []
         st.session_state.google_calendar_id = None
         st.session_state.google_calendar_events = []
+    if "calendar_component_revision" not in st.session_state:
+        st.session_state.calendar_component_revision = 0
     if "pending_selection" in st.session_state:
         st.session_state.selected_exam = st.session_state.pop("pending_selection")
         load_selected_exam()
@@ -328,6 +332,8 @@ def render_exam_form():
                 st.session_state.pending_selection = len(st.session_state.exams)
                 st.session_state.exams.append(exam)
             else:
+                if saved.get("exam_calendar_event"):
+                    exam["exam_calendar_event"] = saved["exam_calendar_event"]
                 if saved.get("calendar_event"):
                     exam["calendar_event"] = saved["calendar_event"]
                 st.session_state.exams[selected] = exam
@@ -370,6 +376,7 @@ def render_google_calendar(exam, proposal, reference_date):
                 st.session_state.google_calendar_service = service
                 st.session_state.google_calendars = calendars
                 st.session_state.google_calendar_id = calendars[0]["id"]
+                st.session_state.calendar_component_revision += 1
                 st.rerun()
             except (
                 CalendarAuthenticationError, GoogleAuthError, HttpError, OSError
@@ -405,6 +412,50 @@ def render_google_calendar(exam, proposal, reference_date):
 
     if "calendar_success" in st.session_state:
         st.success(st.session_state.pop("calendar_success"))
+
+    saved_exam_event = exam.get("exam_calendar_event")
+    exam_wrong_calendar = (
+        saved_exam_event is not None
+        and saved_exam_event["calendar_id"] != calendar["id"]
+    )
+    if saved_exam_event:
+        st.caption(f"Exam event ID: {saved_exam_event['event_id']}")
+        if saved_exam_event.get("html_link"):
+            st.link_button(
+                "Open exam event", saved_exam_event["html_link"]
+            )
+    if exam_wrong_calendar:
+        st.warning(
+            "This exam is saved in another calendar. Select that calendar "
+            "before updating it."
+        )
+    exam_button_label = (
+        "Update exam in Google Calendar"
+        if saved_exam_event else "Add exam to Google Calendar"
+    )
+    if st.button(
+        exam_button_label, key="save_google_exam", disabled=exam_wrong_calendar
+    ):
+        try:
+            saved_exam_event, calendar_events = save_exam_to_calendar(
+                service, calendar, exam, saved_exam_event,
+                range_start, range_end
+            )
+            exam["exam_calendar_event"] = saved_exam_event
+            st.session_state.google_calendar_events = calendar_events
+            action = (
+                "updated"
+                if saved_exam_event["status"] == "updated"
+                else "added"
+            )
+            st.session_state.calendar_success = (
+                f"Exam {action} in Google Calendar."
+            )
+            st.session_state.calendar_component_revision += 1
+            st.rerun()
+        except (CalendarWorkflowError, ValueError) as error:
+            st.error(str(error))
+
     saved_event = exam.get("calendar_event")
     if saved_event:
         st.caption(f"Saved Google event ID: {saved_event['event_id']}")
@@ -445,6 +496,7 @@ def render_google_calendar(exam, proposal, reference_date):
             exam["calendar_event"] = saved_event
             st.session_state.google_calendar_events = calendar_events
             st.session_state.calendar_success = message
+            st.session_state.calendar_component_revision += 1
             st.rerun()
         except (CalendarWorkflowError, ValueError) as error:
             st.error(str(error))
@@ -455,6 +507,10 @@ def render_recommendation(exam, dirty):
     if exam is None:
         st.info("Save an exam to get started.")
         return
+    if "pending_study_start_time" in st.session_state:
+        st.session_state.study_start_time = st.session_state.pop(
+            "pending_study_start_time"
+        )
     today = date.today()
     st.write(f"Selected exam: {exam['title']}")
     st.caption(f"{exam['date']:%B %d, %Y} at {exam['time']:%H:%M}")
@@ -542,7 +598,7 @@ def render_recommendation(exam, dirty):
                 "replaced with a shorter action."
             )
     show_samples = st.toggle(
-        "Show sample calendar events", value=True, key="show_sample_calendar",
+        "Show sample calendar events", value=False, key="show_sample_calendar",
         help="Uses demonstration data only. It does not read or change Google Calendar."
     )
     if show_samples:
@@ -552,9 +608,8 @@ def render_recommendation(exam, dirty):
         )
     if st.session_state.calendar_proposal is not None:
         st.caption(
-            "Use the start-time field above to choose the saved time. You can also "
-            "drag the block to compare another time visually; dragging does not "
-            "change the selected value."
+            "Use the start-time field or drag the study block vertically. Both "
+            "change the time that will be saved to Google Calendar."
         )
     google_events = render_google_calendar(
         exam, st.session_state.calendar_proposal, today
@@ -563,14 +618,28 @@ def render_recommendation(exam, dirty):
         st.session_state.exams, st.session_state.calendar_proposal,
         today, include_samples=show_samples, google_events=google_events
     )
-    st.markdown(
-        "**Week preview** · Sample · Google Calendar · Exam · Selected proposal"
+    preview_sources = ["Google Calendar", "Exam", "Selected proposal"]
+    if show_samples:
+        preview_sources.insert(0, "Sample")
+    st.markdown(f"**Week preview** · {' · '.join(preview_sources)}")
+    proposal = st.session_state.calendar_proposal
+    component_key = (
+        f"week-calendar-{proposal['date']}-{proposal['exam_title']}-"
+        f"{proposal['action']}-{proposal['duration_minutes']}-"
+        f"r{st.session_state.calendar_component_revision}"
+        if proposal
+        else f"week-calendar-static-r{st.session_state.calendar_component_revision}"
     )
-    st.iframe(
-        build_week_calendar_html(calendar_events, today),
-        height=680,
-        alt="Simulated weekly calendar with hourly event blocks"
+    dragged_minutes = render_week_calendar(
+        build_week_calendar_html(calendar_events, today), component_key
     )
+    if proposal is not None and dragged_minutes is not None:
+        dragged_time = time(
+            int(dragged_minutes) // 60, int(dragged_minutes) % 60
+        )
+        if dragged_time != st.session_state.study_start_time:
+            st.session_state.pending_study_start_time = dragged_time
+            st.rerun()
 
 
 def get_most_likely(factor, variable):

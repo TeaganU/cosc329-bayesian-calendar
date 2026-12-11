@@ -6,8 +6,10 @@ from google.auth.exceptions import GoogleAuthError
 from googleapiclient.errors import HttpError
 
 from google_calendar import (
+    create_exam_event,
     create_study_event,
     read_calendar_events,
+    update_exam_event,
     update_study_event,
 )
 
@@ -56,6 +58,25 @@ def save_new_session(
     except (HttpError, GoogleAuthError, OSError) as error:
         _raise_friendly_calendar_error(error)
     return saved_event, refreshed_events
+
+
+def save_exam_to_calendar(
+    service, calendar, exam, saved_event, range_start, range_end
+):
+    """Create or update the exam event, then refresh the calendar preview."""
+    try:
+        if saved_event:
+            exam_event = update_exam_event(
+                service, calendar, saved_event, exam
+            )
+        else:
+            exam_event = create_exam_event(service, calendar, exam)
+        refreshed_events = read_calendar_events(
+            service, calendar["id"], range_start, range_end
+        )
+    except (HttpError, GoogleAuthError, OSError) as error:
+        _raise_friendly_calendar_error(error)
+    return exam_event, refreshed_events
 
 
 def update_saved_session(

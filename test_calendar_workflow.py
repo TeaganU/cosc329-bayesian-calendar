@@ -6,6 +6,7 @@ from zoneinfo import ZoneInfo
 from calendar_plan import CalendarConflictError, create_calendar_proposal
 from calendar_workflow import (
     CalendarWorkflowError,
+    save_exam_to_calendar,
     save_new_session,
     update_and_refresh_session,
     update_saved_session,
@@ -83,6 +84,43 @@ class TestCalendarWorkflow(unittest.TestCase):
         self.assertEqual(saved, self.saved_event)
         self.assertEqual(calendar_events, refreshed)
         self.assertEqual(read_events.call_count, 2)
+
+    @patch("calendar_workflow.create_exam_event")
+    @patch("calendar_workflow.read_calendar_events")
+    def test_exam_save_refreshes_calendar_events(self, read_events, create_event):
+        saved_exam = {
+            "status": "saved", "event_id": "exam-1",
+            "calendar_id": "study-calendar",
+        }
+        create_event.return_value = saved_exam
+        read_events.return_value = [{"id": "exam-1", "title": "COSC 329 final"}]
+
+        saved, events = save_exam_to_calendar(
+            Mock(), self.calendar, self.exam, None,
+            self.range_start, self.range_end
+        )
+
+        self.assertEqual(saved, saved_exam)
+        self.assertEqual(events[0]["id"], "exam-1")
+        create_event.assert_called_once()
+
+    @patch("calendar_workflow.update_exam_event")
+    @patch("calendar_workflow.read_calendar_events")
+    def test_existing_exam_event_is_updated(self, read_events, update_event):
+        saved_exam = {
+            "status": "updated", "event_id": "exam-1",
+            "calendar_id": "study-calendar",
+        }
+        update_event.return_value = saved_exam
+        read_events.return_value = []
+
+        saved, _ = save_exam_to_calendar(
+            Mock(), self.calendar, self.exam, saved_exam,
+            self.range_start, self.range_end
+        )
+
+        self.assertEqual(saved["status"], "updated")
+        update_event.assert_called_once()
 
     @patch("calendar_workflow.create_study_event")
     @patch("calendar_workflow.read_calendar_events")

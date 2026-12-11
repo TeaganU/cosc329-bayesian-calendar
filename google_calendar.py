@@ -1,6 +1,7 @@
 from datetime import date, datetime, timedelta
 from hashlib import sha256
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 from google.auth.exceptions import RefreshError
 from google.auth.transport.requests import Request
@@ -15,6 +16,7 @@ CALENDAR_SCOPES = (
     "https://www.googleapis.com/auth/calendar.events",
     "https://www.googleapis.com/auth/calendar.calendarlist.readonly",
 )
+DEFAULT_EXAM_DURATION_MINUTES = 120
 
 
 class CalendarAuthenticationError(RuntimeError):
@@ -184,6 +186,136 @@ def read_calendar_events(service, calendar_id, range_start, range_end):
         page_token = response.get("nextPageToken")
         if not page_token:
             return events
+
+
+def create_exam_event(service, calendar, exam):
+    """Add an exam to a writable secondary calendar without duplicates."""
+    if calendar["primary"] or not calendar["writable"]:
+        raise CalendarSelectionError(
+            "Exam events require a writable secondary calendar."
+        )
+
+    start = datetime.combine(
+        exam["date"], exam["time"], tzinfo=ZoneInfo(exam["time_zone"])
+    )
+    end = start + timedelta(minutes=DEFAULT_EXAM_DURATION_MINUTES)
+    event_id = get_exam_event_id(calendar, exam)
+    event_body = _build_exam_event_body(event_id, exam, start, end)
+    try:
+        saved = service.events().insert(
+            calendarId=calendar["id"], body=event_body
+        ).execute()
+        status = "saved"
+    except HttpError as error:
+        if error.resp.status != 409:
+            raise
+        saved = service.events().get(
+            calendarId=calendar["id"], eventId=event_id
+        ).execute()
+        private_data = saved.get("extendedProperties", {}).get("private", {})
+        if (
+            private_data.get("source") != "bayesian-study-planner"
+            or private_data.get("examKey") != event_id
+        ):
+            raise CalendarEventError(
+                "The existing Google event does not match this exam."
+            ) from error
+        status = "already_saved"
+
+    if not saved.get("id"):
+        raise CalendarEventError(
+            "Google Calendar did not confirm that the exam was created."
+        )
+    return _exam_event_result(
+        status, saved, calendar["id"], exam, start, end
+    )
+
+
+def update_exam_event(service, calendar, saved_event, exam):
+    """Update one verified exam event previously created by this app."""
+    if calendar["primary"] or not calendar["writable"]:
+        raise CalendarSelectionError(
+            "Exam events require a writable secondary calendar."
+        )
+    if saved_event.get("calendar_id") != calendar["id"]:
+        raise CalendarEventError("The saved exam belongs to another calendar.")
+
+    event_id = saved_event.get("event_id")
+    existing = service.events().get(
+        calendarId=calendar["id"], eventId=event_id
+    ).execute()
+    private_data = existing.get("extendedProperties", {}).get("private", {})
+    if (
+        private_data.get("source") != "bayesian-study-planner"
+        or private_data.get("examKey") != event_id
+    ):
+        raise CalendarEventError(
+            "Only an exam event created by this app can be updated."
+        )
+
+    start = datetime.combine(
+        exam["date"], exam["time"], tzinfo=ZoneInfo(exam["time_zone"])
+    )
+    end = start + timedelta(minutes=DEFAULT_EXAM_DURATION_MINUTES)
+    updated = service.events().update(
+        calendarId=calendar["id"],
+        eventId=event_id,
+        body=_build_exam_event_body(event_id, exam, start, end),
+    ).execute()
+    if updated.get("id") != event_id:
+        raise CalendarEventError(
+            "Google Calendar did not confirm that the exam was updated."
+        )
+    return _exam_event_result(
+        "updated", updated, calendar["id"], exam, start, end
+    )
+
+
+def get_exam_event_id(calendar, exam):
+    """Build a stable Google event ID for one exam."""
+    values = (
+        calendar["id"], exam["title"], exam["date"].isoformat(),
+        exam["time"].isoformat(), exam["time_zone"], "exam",
+    )
+    digest = sha256("|".join(values).encode("utf-8")).hexdigest()
+    return f"bspe{digest[:39]}"
+
+
+def _build_exam_event_body(event_id, exam, start, end):
+    return {
+        "id": event_id,
+        "summary": exam["title"],
+        "description": (
+            "Exam added by Bayesian Study Planner.\n"
+            "The two-hour duration is a planning default and can be edited "
+            "in Google Calendar."
+        ),
+        "start": {
+            "dateTime": start.isoformat(), "timeZone": exam["time_zone"]
+        },
+        "end": {
+            "dateTime": end.isoformat(), "timeZone": exam["time_zone"]
+        },
+        "extendedProperties": {
+            "private": {
+                "source": "bayesian-study-planner",
+                "eventType": "exam",
+                "examKey": event_id,
+            }
+        },
+    }
+
+
+def _exam_event_result(status, saved, calendar_id, exam, start, end):
+    return {
+        "status": status,
+        "event_id": saved["id"],
+        "html_link": saved.get("htmlLink"),
+        "calendar_id": calendar_id,
+        "exam_title": exam["title"],
+        "start": start,
+        "end": end,
+    }
 
 
 def create_study_event(

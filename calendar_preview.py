@@ -6,6 +6,7 @@ START_HOUR = 0
 END_HOUR = 24
 HOUR_HEIGHT = 48
 HEADER_HEIGHT = 58
+VIEWPORT_HEIGHT = 650
 INITIAL_SCROLL_HOUR = 8
 
 
@@ -245,7 +246,6 @@ def build_week_calendar_html(events, reference_date, current_datetime=None):
         if event["kind"] == "proposal":
             drag_attributes = (
                 ' data-draggable="true" tabindex="0" role="button"'
-                f' data-storage-key="{escape(event["drag_key"])}"'
                 f' data-duration-minutes="{item["end_minutes"] - item["start_minutes"]}"'
                 f' data-day-left="{item["day_index"] * day_width:.6f}"'
                 f' data-day-width="{day_width:.6f}"'
@@ -281,14 +281,26 @@ def build_week_calendar_html(events, reference_date, current_datetime=None):
             f'width:{marker_width:.6f}%">'
             f'<span>{marker_label}</span></div>'
         )
-    initial_scroll = max(
-        0,
-        (INITIAL_SCROLL_HOUR - START_HOUR) * HOUR_HEIGHT - 12,
+    proposal_event = next(
+        (item for item in visible_events if item["event"]["kind"] == "proposal"),
+        None,
     )
+    if proposal_event is None:
+        initial_scroll = (
+            (INITIAL_SCROLL_HOUR - START_HOUR) * HOUR_HEIGHT - 12
+        )
+    else:
+        # Keep three hours above the selected study block for useful context.
+        context_minutes = 3 * 60
+        initial_scroll = (
+            proposal_event["start_minutes"] - START_HOUR * 60 - context_minutes
+        ) / 60 * HOUR_HEIGHT
+    max_scroll = HEADER_HEIGHT + calendar_height - VIEWPORT_HEIGHT
+    initial_scroll = round(max(0, min(initial_scroll, max_scroll)))
     return f"""
     <style>
         .planner-calendar-scroll {{
-            height: 650px;
+            height: {VIEWPORT_HEIGHT}px;
             overflow: auto;
             border: 1px solid #CBD5E1;
             border-radius: 10px;
@@ -440,7 +452,6 @@ def build_week_calendar_html(events, reference_date, current_datetime=None):
             const dayEnd = {END_HOUR * 60};
             const pixelsPerMinute = {HOUR_HEIGHT} / 60;
             const duration = Number(proposal.dataset.durationMinutes);
-            const storageKey = `planner-proposal-${{proposal.dataset.storageKey}}`;
             let dragOriginY = null;
             let dragOriginStart = null;
 
@@ -491,7 +502,7 @@ def build_week_calendar_html(events, reference_date, current_datetime=None):
                 return `${{startText}}–${{endText}}`;
             }}
 
-            function applyStart(minutes, persist = true) {{
+            function applyStart(minutes) {{
                 const start = nearestAvailable(minutes);
                 const end = start + duration;
                 const timeText = formatRange(start, end);
@@ -506,14 +517,6 @@ def build_week_calendar_html(events, reference_date, current_datetime=None):
                     'aria-label',
                     `${{proposal.title}}. Drag vertically or use arrow keys to change the preview time.`
                 );
-                if (persist) {{
-                    sessionStorage.setItem(storageKey, String(start));
-                }}
-            }}
-
-            const storedStart = sessionStorage.getItem(storageKey);
-            if (storedStart !== null && Number.isFinite(Number(storedStart))) {{
-                applyStart(Number(storedStart), false);
             }}
 
             proposal.addEventListener('pointerdown', event => {{
@@ -526,11 +529,14 @@ def build_week_calendar_html(events, reference_date, current_datetime=None):
             proposal.addEventListener('pointermove', event => {{
                 if (dragOriginY === null) return;
                 const minuteChange = (event.clientY - dragOriginY) / pixelsPerMinute;
-                applyStart(dragOriginStart + minuteChange, false);
+                applyStart(dragOriginStart + minuteChange);
             }});
             function finishDrag() {{
                 if (dragOriginY === null) return;
                 applyStart(Number(proposal.dataset.startMinutes));
+                window.plannerSelectStart(
+                    Number(proposal.dataset.startMinutes)
+                );
                 dragOriginY = null;
                 dragOriginStart = null;
                 proposal.classList.remove('dragging');
@@ -542,6 +548,9 @@ def build_week_calendar_html(events, reference_date, current_datetime=None):
                 event.preventDefault();
                 const change = event.key === 'ArrowUp' ? -snapMinutes : snapMinutes;
                 applyStart(Number(proposal.dataset.startMinutes) + change);
+                window.plannerSelectStart(
+                    Number(proposal.dataset.startMinutes)
+                );
             }});
         }}
     </script>
