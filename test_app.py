@@ -356,6 +356,13 @@ class TestApp(unittest.TestCase):
         self.assertEqual(
             self.app.expander[0].label, "Technical calculation details"
         )
+        self.assertIn(
+            "**Week preview** · Exam · Selected proposal", markdown
+        )
+        self.assertNotIn(
+            "**Week preview** · Google Calendar · Exam · Selected proposal",
+            markdown,
+        )
 
     def test_variable_details_show_evidence_and_inference(self):
         self.save_exam()

@@ -996,7 +996,9 @@ def render_calendar_plan(exam, action, today):
         today, include_samples=show_samples, google_events=google_events,
         time_zone=exam["time_zone"],
     )
-    preview_sources = ["Google Calendar", "Exam"]
+    preview_sources = ["Exam"]
+    if st.session_state.google_calendar_service is not None:
+        preview_sources.insert(0, "Google Calendar")
     if st.session_state.calendar_proposal is not None:
         preview_sources.append("Selected proposal")
     if show_samples:
