@@ -22,6 +22,7 @@ from google_calendar import (
     get_study_event_id,
     list_calendars,
     read_calendar_events,
+    read_calendar_events_for_calendars,
     select_calendar,
     update_exam_event,
     update_study_event,
@@ -425,6 +426,40 @@ class TestGoogleCalendarExamEvents(unittest.TestCase):
         self.assertIn("T15:00:00", body["start"]["dateTime"])
 
 class TestGoogleCalendarSelectionAndEventReading(unittest.TestCase):
+    def test_reads_events_from_each_availability_calendar(self):
+        service = Mock()
+        service.events.return_value.list.return_value.execute.side_effect = [
+            {"items": [{
+                "id": "class-1", "summary": "Class",
+                "start": {"dateTime": "2026-12-09T10:00:00-08:00"},
+                "end": {"dateTime": "2026-12-09T11:00:00-08:00"},
+            }]},
+            {"items": [{
+                "id": "work-1", "summary": "Work",
+                "start": {"dateTime": "2026-12-09T16:00:00-08:00"},
+                "end": {"dateTime": "2026-12-09T18:00:00-08:00"},
+            }]},
+        ]
+        calendars = [
+            {"id": "primary", "name": "Personal"},
+            {"id": "study", "name": "Study Planner"},
+        ]
+        range_start = datetime(2026, 12, 7, tzinfo=timezone.utc)
+        range_end = datetime(2026, 12, 14, tzinfo=timezone.utc)
+
+        events = read_calendar_events_for_calendars(
+            service, calendars, ["primary", "study"], range_start, range_end
+        )
+
+        self.assertEqual([event["title"] for event in events], ["Class", "Work"])
+        self.assertEqual(
+            [event["calendar_id"] for event in events], ["primary", "study"]
+        )
+        self.assertEqual(
+            [event["calendar_name"] for event in events],
+            ["Personal", "Study Planner"],
+        )
+
     def test_selection_rejects_primary_and_read_only_calendars(self):
         calendars = [
             {"id": "primary", "primary": True, "writable": True},

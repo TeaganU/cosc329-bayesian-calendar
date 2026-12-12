@@ -20,7 +20,15 @@
     }
 
     window.plannerSelectStart = minutes => {
-      send("streamlit:setComponentValue", {value: minutes, dataType: "json"});
+      send("streamlit:setComponentValue", {
+        value: {type: "study_start", minutes}, dataType: "json"
+      });
+    };
+
+    window.plannerSelectEvent = selectedEvent => {
+      send("streamlit:setComponentValue", {
+        value: {type: "calendar_event", ...selectedEvent}, dataType: "json"
+      });
     };
 
     window.addEventListener("message", event => {

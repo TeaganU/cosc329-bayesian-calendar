@@ -85,6 +85,34 @@ class TestCalendarWorkflow(unittest.TestCase):
         self.assertEqual(calendar_events, refreshed)
         self.assertEqual(read_events.call_count, 2)
 
+    @patch("calendar_workflow.create_study_event")
+    @patch("calendar_workflow.read_calendar_events_for_calendars")
+    def test_save_rechecks_every_availability_calendar(
+        self, read_events, create_event
+    ):
+        read_events.return_value = [{
+            "id": "work-1", "title": "Work shift", "all_day": False,
+            "start": datetime(2026, 12, 9, 15, 30, tzinfo=self.zone),
+            "end": datetime(2026, 12, 9, 17, tzinfo=self.zone),
+        }]
+        calendars = [
+            {"id": "primary", "name": "Personal"},
+            self.calendar | {"name": "Study Planner"},
+        ]
+
+        with self.assertRaisesRegex(CalendarConflictError, "Work shift"):
+            save_new_session(
+                Mock(), self.calendar, self.proposal, self.exam,
+                self.range_start, self.range_end, self.now,
+                availability_calendars=calendars,
+                availability_calendar_ids=["primary"],
+            )
+
+        create_event.assert_not_called()
+        self.assertEqual(
+            read_events.call_args.args[2], ["primary", "study-calendar"]
+        )
+
     @patch("calendar_workflow.get_study_event_id", return_value="bsp12345")
     @patch("calendar_workflow.create_study_event")
     @patch("calendar_workflow.read_calendar_events")

@@ -55,7 +55,7 @@ class TestCalendarPreview(unittest.TestCase):
         self.assertIn("planner-hour-line", calendar)
         self.assertIn("12 AM", calendar)
         self.assertIn("11 PM", calendar)
-        self.assertIn("viewport.scrollTop = 560", calendar)
+        self.assertIn("viewport.scrollTop = 576", calendar)
         self.assertIn('tabindex="0"', calendar)
 
     def test_proposal_block_uses_action_duration(self):
@@ -101,6 +101,44 @@ class TestCalendarPreview(unittest.TestCase):
             calendar.count("width:calc(7.142857% - 6px)"),
             2,
         )
+
+    def test_short_events_hide_text_that_cannot_fit(self):
+        events = [
+            {
+                "date": self.today, "start": time(9), "end": time(9, 30),
+                "title": "Thirty minute event", "meta": "Personal",
+                "kind": "google",
+            },
+            {
+                "date": self.today, "start": time(10), "end": time(11),
+                "title": "One hour event", "meta": "Personal",
+                "kind": "google",
+            },
+            {
+                "date": self.today, "start": time(12), "end": time(13, 30),
+                "title": "Ninety minute event", "meta": "Personal",
+                "kind": "google",
+            },
+            {
+                "date": self.today, "start": time(14), "end": time(16),
+                "title": "Two hour event", "meta": "Personal",
+                "kind": "google",
+            },
+        ]
+
+        calendar = build_week_calendar_html(events, self.today)
+
+        self.assertIn('class="planner-event google tiny"', calendar)
+        self.assertIn('class="planner-event google compact"', calendar)
+        self.assertIn('class="planner-event google medium"', calendar)
+        self.assertIn('class="planner-event google"', calendar)
+        self.assertIn(
+            '<div class="planner-title">Thirty minute event</div>'
+            '<div class="planner-time">9–9:30 AM</div>',
+            calendar,
+        )
+        self.assertIn(".planner-event.compact .planner-meta", calendar)
+        self.assertIn(".planner-event.tiny .planner-time", calendar)
 
     def test_current_time_marker_uses_today_and_current_time(self):
         current = datetime(2026, 12, 2, 14, 30)
@@ -157,6 +195,71 @@ class TestCalendarPreview(unittest.TestCase):
         self.assertEqual(events[0]["end"], time(11, 30))
         self.assertEqual(events[1]["meta"], "Google Calendar · All day")
 
+    def test_google_events_use_the_planner_time_zone(self):
+        toronto = ZoneInfo("America/Toronto")
+        google_events = [{
+            "id": "remote-1", "title": "Remote lecture", "all_day": False,
+            "start": datetime(2026, 12, 2, 10, tzinfo=toronto),
+            "end": datetime(2026, 12, 2, 11, tzinfo=toronto),
+        }]
+
+        events = build_calendar_events(
+            [], None, self.today, include_samples=False,
+            google_events=google_events, time_zone="America/Vancouver"
+        )
+
+        self.assertEqual(events[0]["date"], date(2026, 12, 2))
+        expected_start = google_events[0]["start"].astimezone(
+            ZoneInfo("America/Vancouver")
+        ).time().replace(tzinfo=None)
+        expected_end = google_events[0]["end"].astimezone(
+            ZoneInfo("America/Vancouver")
+        ).time().replace(tzinfo=None)
+        self.assertEqual(events[0]["start"], expected_start)
+        self.assertEqual(events[0]["end"], expected_end)
+
+    def test_overnight_google_event_is_split_across_both_days(self):
+        zone = ZoneInfo("America/Vancouver")
+        google_events = [{
+            "id": "shift-1", "title": "Work shift", "all_day": False,
+            "start": datetime(2026, 12, 2, 23, 30, tzinfo=zone),
+            "end": datetime(2026, 12, 3, 1, 30, tzinfo=zone),
+        }]
+
+        events = build_calendar_events(
+            [], None, self.today, include_samples=False,
+            google_events=google_events
+        )
+        calendar = build_week_calendar_html(events, self.today)
+
+        self.assertEqual([event["date"] for event in events], [
+            date(2026, 12, 2), date(2026, 12, 3)
+        ])
+        self.assertTrue(events[0]["ends_at_day_boundary"])
+        self.assertEqual(events[1]["start"], time.min)
+        self.assertIn("11:30 PM–12 AM", calendar)
+        self.assertIn("12–1:30 AM", calendar)
+
+    def test_multi_day_all_day_event_uses_the_all_day_row(self):
+        google_events = [{
+            "id": "break-1", "title": "Reading break", "all_day": True,
+            "start": date(2026, 12, 2), "end": date(2026, 12, 4),
+        }]
+
+        events = build_calendar_events(
+            [], None, self.today, include_samples=False,
+            google_events=google_events
+        )
+        calendar = build_week_calendar_html(events, self.today)
+
+        self.assertEqual([event["date"] for event in events], [
+            date(2026, 12, 2), date(2026, 12, 3)
+        ])
+        self.assertTrue(all(event["all_day"] for event in events))
+        self.assertEqual(calendar.count("planner-all-day-event google"), 2)
+        self.assertIn('data-end-minutes="1440"', calendar)
+        self.assertIn("All day", calendar)
+
     def test_saved_exam_is_not_repeated_beside_its_google_event(self):
         zone = ZoneInfo("America/Vancouver")
         self.exam["exam_calendar_event"] = {"event_id": "exam-1"}
@@ -172,6 +275,30 @@ class TestCalendarPreview(unittest.TestCase):
         )
 
         self.assertEqual([event["kind"] for event in events], ["google"])
+
+    def test_linked_calendar_exam_is_not_repeated_and_is_selectable(self):
+        zone = ZoneInfo("America/Vancouver")
+        self.exam["source_calendar_event"] = {
+            "event_id": "existing-exam", "calendar_id": "primary"
+        }
+        google_events = [{
+            "id": "existing-exam", "calendar_id": "primary",
+            "calendar_name": "Personal", "title": "COSC 329 final",
+            "all_day": False,
+            "start": datetime(2026, 12, 4, 14, tzinfo=zone),
+            "end": datetime(2026, 12, 4, 16, tzinfo=zone),
+        }]
+
+        events = build_calendar_events(
+            [self.exam], None, self.today, include_samples=False,
+            google_events=google_events
+        )
+        calendar = build_week_calendar_html(events, self.today)
+
+        self.assertEqual([event["kind"] for event in events], ["google"])
+        self.assertIn('data-event-id="existing-exam"', calendar)
+        self.assertIn('data-calendar-id="primary"', calendar)
+        self.assertIn("window.plannerSelectEvent", calendar)
 
     def test_saved_study_session_replaces_the_draggable_proposal(self):
         zone = ZoneInfo("America/Vancouver")

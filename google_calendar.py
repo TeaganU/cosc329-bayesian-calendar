@@ -139,7 +139,7 @@ def select_calendar(calendars, calendar_id):
     return selected
 
 
-def _parse_google_event(item):
+def _parse_google_event(item, calendar_id=None, calendar_name=None):
     start_data = item["start"]
     end_data = item["end"]
     all_day = "date" in start_data
@@ -162,10 +162,15 @@ def _parse_google_event(item):
         "end": end,
         "all_day": all_day,
         "busy": item.get("transparency") != "transparent",
+        "calendar_id": calendar_id,
+        "calendar_name": calendar_name,
+        "html_link": item.get("htmlLink"),
     }
 
 
-def read_calendar_events(service, calendar_id, range_start, range_end):
+def read_calendar_events(
+    service, calendar_id, range_start, range_end, calendar_name=None
+):
     """Read every event page in the requested display range."""
     events = []
     page_token = None
@@ -181,11 +186,30 @@ def read_calendar_events(service, calendar_id, range_start, range_end):
             pageToken=page_token,
         ).execute()
         events.extend(
-            _parse_google_event(item) for item in response.get("items", [])
+            _parse_google_event(item, calendar_id, calendar_name)
+            for item in response.get("items", [])
         )
         page_token = response.get("nextPageToken")
         if not page_token:
             return events
+
+
+def read_calendar_events_for_calendars(
+    service, calendars, calendar_ids, range_start, range_end
+):
+    """Read events from each calendar selected for availability."""
+    calendars_by_id = {calendar["id"]: calendar for calendar in calendars}
+    events = []
+    for calendar_id in dict.fromkeys(calendar_ids):
+        calendar = calendars_by_id.get(calendar_id)
+        if calendar is None:
+            raise CalendarSelectionError(
+                "An availability calendar is no longer available."
+            )
+        events.extend(read_calendar_events(
+            service, calendar_id, range_start, range_end, calendar["name"]
+        ))
+    return events
 
 
 def create_exam_event(service, calendar, exam):
