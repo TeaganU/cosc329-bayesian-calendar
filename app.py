@@ -281,21 +281,18 @@ def load_demo_scenario(scenario_key):
 
 
 def render_demo_scenarios():
-    st.markdown("### Demo student scenarios")
+    st.markdown("### Try a demo student")
     st.caption(
-        "Each scenario uses an exam four days away and the same stress level. "
-        "Only the learning-check answers change."
+        "The exam date and stress stay the same. Only the three check-in answers change."
     )
     columns = st.columns(3)
     for column, (key, scenario) in zip(columns, DEMO_SCENARIOS.items()):
         with column:
-            with st.container(border=True, height=190):
-                st.markdown(f"**{scenario['name']}**")
-                st.caption(scenario["description"])
-                st.button(
-                    f"Load {key}", key=f"demo_{key}",
-                    on_click=load_demo_scenario, args=(key,), width="stretch"
-                )
+            st.button(
+                scenario["name"], key=f"demo_{key}",
+                on_click=load_demo_scenario, args=(key,), width="stretch",
+                help=scenario["description"],
+            )
     if "demo_message" in st.session_state:
         st.success(st.session_state.pop("demo_message"))
 
@@ -604,38 +601,43 @@ def render_google_calendar_setup():
         writable_ids = [calendar["id"] for calendar in writable]
         if st.session_state.google_calendar_id not in writable_ids:
             st.session_state.google_calendar_id = writable_ids[0]
-        st.selectbox(
-            "Calendar used to save study sessions",
-            writable_ids,
-            key="google_calendar_id",
-            format_func=lambda value: next(
-                calendar["name"] for calendar in writable
-                if calendar["id"] == value
-            ),
-        )
-        calendar_ids = [calendar["id"] for calendar in calendars]
-        st.multiselect(
-            "Calendars used to check availability",
-            calendar_ids,
-            key="google_availability_calendar_ids",
-            format_func=lambda value: next(
-                calendar["name"] for calendar in calendars
-                if calendar["id"] == value
-            ),
-            help="Events are read to avoid conflicts. They are never edited or deleted.",
-        )
-        controls = st.columns(2)
-        with controls[0]:
+        status_column, exam_column = st.columns([2, 1])
+        with status_column:
+            st.success("Connected. Existing events can be used to avoid conflicts.")
+        with exam_column:
             if st.button(
                 "Choose exam from calendar", key="show_exam_calendar_button",
                 width="stretch"
             ):
                 st.session_state.show_exam_calendar = not st.session_state.show_exam_calendar
                 st.rerun()
-        with controls[1]:
+        with st.expander("Calendar settings"):
+            st.selectbox(
+                "Calendar used to save study sessions",
+                writable_ids,
+                key="google_calendar_id",
+                format_func=lambda value: next(
+                    calendar["name"] for calendar in writable
+                    if calendar["id"] == value
+                ),
+            )
+            calendar_ids = [calendar["id"] for calendar in calendars]
+            st.multiselect(
+                "Calendars used to check availability",
+                calendar_ids,
+                key="google_availability_calendar_ids",
+                format_func=lambda value: next(
+                    calendar["name"] for calendar in calendars
+                    if calendar["id"] == value
+                ),
+                help=(
+                    "Events are read to avoid conflicts. They are never edited "
+                    "or deleted."
+                ),
+            )
             st.button(
                 "Disconnect", key="disconnect_google_calendar",
-                on_click=clear_google_calendar_connection, width="stretch"
+                on_click=clear_google_calendar_connection,
             )
         if st.session_state.show_exam_calendar:
             render_calendar_exam_picker()
@@ -793,8 +795,6 @@ def render_recommendation(exam, dirty):
             "pending_study_start_time"
         )
     today = date.today()
-    st.write(f"Selected exam: {exam['title']}")
-    st.caption(f"{exam['date']:%B %d, %Y} at {exam['time']:%H:%M}")
     try:
         days, evidence = get_exam_evidence(exam, today)
     except ValueError as error:
@@ -802,8 +802,23 @@ def render_recommendation(exam, dirty):
         st.session_state.calendar_proposal = None
         st.error(str(error))
         return
-    st.metric("Days remaining", days)
-    st.caption(f"Time category: {evidence['DaysRemaining']} | Today: {today:%B %d, %Y} (computer's local date)")
+    with st.container(border=True):
+        exam_column, date_column, days_column = st.columns([2, 2, 1])
+        with exam_column:
+            st.caption("SELECTED EXAM")
+            st.markdown(f"**{exam['title']}**")
+        with date_column:
+            st.caption("EXAM DATE")
+            st.markdown(
+                f"**{exam['date']:%B %d, %Y} at "
+                f"{exam['time']:%I:%M %p}**"
+            )
+        with days_column:
+            st.metric("Days remaining", days)
+        st.caption(
+            f"Time category: {evidence['DaysRemaining']} · "
+            f"Today: {today:%B %d, %Y}"
+        )
     result = st.session_state.recommendation
     if result is not None and result["date"] != today:
         st.session_state.recommendation = None
@@ -862,17 +877,50 @@ def render_recommendation(exam, dirty):
     if result is None:
         return
     action = result["action"]
-    st.markdown("#### Selected action")
-    st.subheader(action)
-    if action == "Rest":
-        st.write("0 minutes. No study session recommended today.")
-    else:
-        st.write(f"{ACTION_MINUTES[action]} minutes of {action.lower()} today.")
-    render_observed_evidence(evidence, days)
-    render_inference_results(result)
-    render_decision_results(result)
-    render_explanation(result)
+    render_action_summary(action, result, days)
+    render_calendar_plan(exam, action, today)
+    render_visual_summary(result)
+    with st.expander("Technical calculation details"):
+        render_observed_evidence(evidence, days)
+        render_inference_results(result)
+        render_decision_results(result)
+        render_explanation(result)
 
+
+def render_action_summary(action, result, days):
+    belief = result["belief"]
+    readiness = belief.marginalize(["CrammingRisk"], inplace=False)
+    risk = belief.marginalize(["ExamReadiness"], inplace=False)
+    readiness_state, readiness_probability = get_most_likely(
+        readiness, "ExamReadiness"
+    )
+    risk_state, risk_probability = get_most_likely(risk, "CrammingRisk")
+    with st.container(border=True):
+        action_column, duration_column, readiness_column, risk_column = st.columns(
+            [2, 1, 1, 1]
+        )
+        with action_column:
+            st.caption("TODAY'S RECOMMENDATION")
+            st.subheader(action)
+            if action == "Rest":
+                st.write("Protect today as a rest day. No study block is recommended.")
+            else:
+                st.write(f"Study for {ACTION_MINUTES[action]} minutes today.")
+        with duration_column:
+            st.caption("DURATION")
+            st.markdown(f"### {ACTION_MINUTES[action]} min")
+        with readiness_column:
+            st.caption("READINESS")
+            st.markdown(f"### {readiness_state.capitalize()}")
+            st.caption(f"{readiness_probability:.0%} probability")
+        with risk_column:
+            st.caption("CRAMMING RISK")
+            st.markdown(f"### {risk_state.capitalize()}")
+            st.caption(f"{risk_probability:.0%} probability")
+        st.caption(f"Exam is {days} day{'s' if days != 1 else ''} away.")
+
+
+def render_calendar_plan(exam, action, today):
     st.markdown("#### Calendar plan")
     if action == "Rest":
         st.info(
@@ -948,7 +996,9 @@ def render_recommendation(exam, dirty):
         today, include_samples=show_samples, google_events=google_events,
         time_zone=exam["time_zone"],
     )
-    preview_sources = ["Google Calendar", "Exam"]
+    preview_sources = ["Exam"]
+    if st.session_state.google_calendar_service is not None:
+        preview_sources.insert(0, "Google Calendar")
     if st.session_state.calendar_proposal is not None:
         preview_sources.append("Selected proposal")
     if show_samples:
@@ -985,6 +1035,260 @@ def get_most_likely(factor, variable):
     states = factor.state_names[variable]
     state = max(states, key=lambda value: factor.get_value(**{variable: value}))
     return state, factor.get_value(**{variable: state})
+
+
+def build_probability_chart(factor, variable, color):
+    values = [
+        {
+            "State": state.capitalize(),
+            "Probability": factor.get_value(**{variable: state}),
+        }
+        for state in ["low", "medium", "high"]
+    ]
+    return {
+        "data": {"values": values},
+        "layer": [
+            {
+                "mark": {
+                    "type": "bar", "cornerRadiusEnd": 4,
+                    "color": color, "size": 22,
+                },
+            },
+            {
+                "mark": {
+                    "type": "text", "align": "left", "dx": 5,
+                    "color": "#475569", "fontSize": 12,
+                },
+                "encoding": {
+                    "text": {
+                        "field": "Probability", "type": "quantitative",
+                        "format": ".0%",
+                    },
+                },
+            },
+        ],
+        "encoding": {
+            "y": {
+                "field": "State", "type": "nominal",
+                "sort": ["Low", "Medium", "High"],
+                "axis": {"title": None},
+            },
+            "x": {
+                "field": "Probability", "type": "quantitative",
+                "scale": {"domain": [0, 1]},
+                "axis": {"title": None, "format": ".0%", "tickCount": 5},
+            },
+            "tooltip": [
+                {"field": "State", "type": "nominal"},
+                {
+                    "field": "Probability", "type": "quantitative",
+                    "format": ".1%",
+                },
+            ],
+        },
+        "height": {"step": 34},
+    }
+
+
+def build_joint_probability_heatmap(belief):
+    values = [
+        {
+            "Exam readiness": readiness_state.capitalize(),
+            "Cramming risk": risk_state.capitalize(),
+            "Probability": belief.get_value(
+                ExamReadiness=readiness_state,
+                CrammingRisk=risk_state,
+            ),
+        }
+        for readiness_state in ["low", "medium", "high"]
+        for risk_state in ["low", "medium", "high"]
+    ]
+    return {
+        "data": {"values": values},
+        "layer": [
+            {
+                "mark": {"type": "rect", "cornerRadius": 4},
+                "encoding": {
+                    "color": {
+                        "field": "Probability", "type": "quantitative",
+                        "scale": {"scheme": "tealblues"},
+                        "legend": {"title": "Probability", "format": ".0%"},
+                    },
+                },
+            },
+            {
+                "mark": {"type": "text", "fontSize": 13, "fontWeight": 600},
+                "encoding": {
+                    "text": {
+                        "field": "Probability", "type": "quantitative",
+                        "format": ".1%",
+                    },
+                    "color": {
+                        "condition": {
+                            "test": "datum.Probability >= 0.14",
+                            "value": "white",
+                        },
+                        "value": "#172B3A",
+                    },
+                },
+            },
+        ],
+        "encoding": {
+            "x": {
+                "field": "Cramming risk", "type": "nominal",
+                "sort": ["Low", "Medium", "High"],
+                "axis": {"title": "Cramming risk", "labelAngle": 0},
+            },
+            "y": {
+                "field": "Exam readiness", "type": "nominal",
+                "sort": ["Low", "Medium", "High"],
+                "axis": {"title": "Exam readiness"},
+            },
+            "tooltip": [
+                {"field": "Exam readiness", "type": "nominal"},
+                {"field": "Cramming risk", "type": "nominal"},
+                {
+                    "field": "Probability", "type": "quantitative",
+                    "format": ".4f",
+                },
+            ],
+        },
+        "height": {"step": 52},
+    }
+
+
+def render_visual_summary(result):
+    st.markdown("#### Why this recommendation")
+    st.caption(
+        "The charts summarize the same Bayesian probabilities and expected "
+        "utilities shown as exact values below."
+    )
+    utility_rows = [
+        {
+            "Action": action,
+            "Expected utility": value,
+            "Selected": action == result["action"],
+        }
+        for action, value in result["utilities"].items()
+    ]
+    belief = result["belief"]
+    readiness = belief.marginalize(["CrammingRisk"], inplace=False)
+    risk = belief.marginalize(["ExamReadiness"], inplace=False)
+    readiness_state, readiness_probability = get_most_likely(
+        readiness, "ExamReadiness"
+    )
+    risk_state, risk_probability = get_most_likely(risk, "CrammingRisk")
+    utility_column, readiness_column, risk_column = st.columns([1.35, 1, 1])
+    with utility_column:
+        st.markdown("##### Expected utility")
+        st.vega_lite_chart({
+            "data": {"values": utility_rows},
+            "layer": [
+                {"mark": {"type": "bar", "cornerRadiusEnd": 4, "size": 22}},
+                {
+                    "mark": {
+                        "type": "text", "align": "left", "dx": 5,
+                        "fontSize": 12,
+                    },
+                    "encoding": {
+                        "text": {
+                            "field": "Expected utility", "type": "quantitative",
+                            "format": ".2f",
+                        },
+                        "color": {"value": "#475569"},
+                    },
+                },
+            ],
+            "encoding": {
+                "y": {
+                    "field": "Action", "type": "nominal",
+                    "sort": list(result["utilities"]),
+                    "axis": {"title": None},
+                },
+                "x": {
+                    "field": "Expected utility", "type": "quantitative",
+                    "axis": {"title": None, "tickCount": 5},
+                },
+                "color": {
+                    "condition": {
+                        "test": "datum.Selected === true", "value": "#0F766E"
+                    },
+                    "value": "#CBD5E1",
+                },
+                "tooltip": [
+                    {"field": "Action", "type": "nominal"},
+                    {
+                        "field": "Expected utility", "type": "quantitative",
+                        "format": ".3f",
+                    },
+                ],
+            },
+            "height": {"step": 34},
+        }, width="stretch")
+        st.caption(f"Selected: {result['action']}")
+    with readiness_column:
+        st.markdown("##### Exam readiness")
+        st.vega_lite_chart(
+            build_probability_chart(readiness, "ExamReadiness", "#2563EB"),
+            width="stretch",
+        )
+        st.caption(
+            f"Most likely: {readiness_state.capitalize()} "
+            f"({readiness_probability:.1%})"
+        )
+    with risk_column:
+        st.markdown("##### Cramming risk")
+        st.vega_lite_chart(
+            build_probability_chart(risk, "CrammingRisk", "#D97706"),
+            width="stretch",
+        )
+        st.caption(
+            f"Most likely: {risk_state.capitalize()} ({risk_probability:.1%})"
+        )
+
+    difficulty_rows = []
+    for variable, factor in result["difficulties"].items():
+        for state in ["easy", "medium", "hard"]:
+            difficulty_rows.append({
+                "Concept": CONCEPT_NAMES[variable],
+                "Difficulty": state.capitalize(),
+                "Probability": factor.get_value(**{variable: state}),
+            })
+    st.markdown("##### Estimated concept difficulty")
+    st.vega_lite_chart({
+        "data": {"values": difficulty_rows},
+        "mark": {"type": "bar", "size": 24},
+        "encoding": {
+            "y": {
+                "field": "Concept", "type": "nominal",
+                "sort": list(CONCEPT_NAMES.values()),
+                "axis": {"title": None},
+            },
+            "x": {
+                "field": "Probability", "type": "quantitative",
+                "stack": "normalize",
+                "axis": {"title": None, "format": ".0%", "tickCount": 5},
+            },
+            "color": {
+                "field": "Difficulty", "type": "nominal",
+                "sort": ["Easy", "Medium", "Hard"],
+                "scale": {
+                    "domain": ["Easy", "Medium", "Hard"],
+                    "range": ["#10B981", "#F59E0B", "#EF4444"],
+                },
+                "legend": {"orient": "bottom", "title": None},
+            },
+            "tooltip": [
+                {"field": "Concept", "type": "nominal"},
+                {"field": "Difficulty", "type": "nominal"},
+                {
+                    "field": "Probability", "type": "quantitative",
+                    "format": ".1%",
+                },
+            ],
+        },
+        "height": {"step": 38},
+    }, width="stretch")
 
 
 def render_observed_evidence(evidence, days):
@@ -1060,32 +1364,29 @@ def render_decision_results(result):
 
 
 def render_explanation(result):
-    with st.expander("Technical calculation details"):
-        st.write(
-            "The planner uses the check-in answers to estimate concept difficulty, "
-            "exam readiness, and cramming risk. It then compares "
-            "the preparation benefit and stress cost of each action across all nine possible outcomes. "
-            "It selects the highest expected utility. Exact ties favour the shorter action."
-        )
-        st.code("Utility = preparation benefit - stress cost", language=None)
-        belief = result["belief"]
-        st.write("Joint probabilities used in the utility calculation")
-        st.table([
-            {
-                "Exam readiness": readiness_state,
-                "Cramming risk": risk_state,
-                "Probability": f"{belief.get_value(ExamReadiness=readiness_state, CrammingRisk=risk_state):.4f}"
-            }
-            for readiness_state in belief.state_names["ExamReadiness"]
-            for risk_state in belief.state_names["CrammingRisk"]
-        ])
-        st.write(
-            "The probabilities and utility scores are handcrafted assumptions. "
-            "Three questions are only lightweight evidence of understanding. "
-            "Readiness is an estimate of preparation, not a measured probability of passing. "
-            "This is a recommendation for today: rest receives short-term stress relief, "
-            "but the model does not estimate the future cost of postponing study."
-        )
+    st.write(
+        "The planner uses the check-in answers to estimate concept difficulty, "
+        "exam readiness, and cramming risk. It then compares "
+        "the preparation benefit and stress cost of each action across all nine possible outcomes. "
+        "It selects the highest expected utility. Exact ties favour the shorter action."
+    )
+    st.code("Utility = preparation benefit - stress cost", language=None)
+    belief = result["belief"]
+    st.write("Joint probabilities used in the utility calculation")
+    st.caption(
+        "Each cell is one readiness and cramming-risk outcome. The expected-utility "
+        "calculation weighs every action across all nine cells."
+    )
+    st.vega_lite_chart(
+        build_joint_probability_heatmap(belief), width="stretch"
+    )
+    st.write(
+        "The probabilities and utility scores are handcrafted assumptions. "
+        "Three questions are only lightweight evidence of understanding. "
+        "Readiness is an estimate of preparation, not a measured probability of passing. "
+        "This is a recommendation for today: rest receives short-term stress relief, "
+        "but the model does not estimate the future cost of postponing study."
+    )
 
 
 def render_variable_details(exam):
@@ -1153,6 +1454,10 @@ def main():
     if st.session_state.exams:
         st.caption("Save changes before switching exams. Unsaved edits are discarded when you switch.")
 
+    st.markdown(
+        "**1. Exam and check-in** &nbsp;→&nbsp; "
+        "**2. Recommendation** &nbsp;→&nbsp; **3. Calendar plan**"
+    )
     inputs, results = st.tabs(
         ["Exam details", "Recommendation"], key="active_tab", on_change="rerun"
     )
