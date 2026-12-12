@@ -354,6 +354,14 @@ def build_week_calendar_html(events, reference_date, current_datetime=None):
     event_blocks = []
     for item in visible_events:
         event = item["event"]
+        if item["height"] < 44:
+            size_class = " tiny"
+        elif item["height"] < 70:
+            size_class = " compact"
+        elif item["height"] < 94:
+            size_class = " medium"
+        else:
+            size_class = ""
         day_width = 100 / 7
         lane_width = day_width / item["lane_count"]
         left = item["day_index"] * day_width + item["lane"] * lane_width
@@ -377,7 +385,7 @@ def build_week_calendar_html(events, reference_date, current_datetime=None):
                 event, tooltip
             )
         event_blocks.append(
-            f'<div class="planner-event {escape(event["kind"])}" '
+            f'<div class="planner-event {escape(event["kind"])}{size_class}" '
             f'title="{escape(tooltip)}" '
             f'data-day-index="{item["day_index"]}" '
             f'data-start-minutes="{item["start_minutes"]}" '
@@ -587,14 +595,40 @@ def build_week_calendar_html(events, reference_date, current_datetime=None):
             font-weight: 700;
             white-space: nowrap;
         }}
-        .planner-time {{ font-size: 0.75rem; font-weight: 700; line-height: 1.15; }}
-        .planner-time, .planner-title, .planner-meta {{
+        .planner-time {{
+            font-size: 0.75rem;
+            font-weight: 700;
+            line-height: 1.15;
             overflow: hidden;
             text-overflow: ellipsis;
             white-space: nowrap;
         }}
-        .planner-title {{ margin-top: 3px; font-size: 0.8rem; line-height: 1.15; }}
-        .planner-meta {{ margin-top: 3px; color: #64748B; font-size: 0.72rem; }}
+        .planner-title {{
+            display: -webkit-box;
+            margin-top: 3px;
+            font-size: 0.8rem;
+            line-height: 1.15;
+            overflow: hidden;
+            -webkit-box-orient: vertical;
+            -webkit-line-clamp: 2;
+        }}
+        .planner-meta {{
+            margin-top: 3px;
+            color: #64748B;
+            font-size: 0.72rem;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+        }}
+        .planner-event.compact .planner-title {{
+            display: block;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+        }}
+        .planner-event.compact .planner-meta,
+        .planner-event.medium .planner-meta,
+        .planner-event.tiny .planner-title,
+        .planner-event.tiny .planner-meta {{ display: none; }}
     </style>
     <div class="planner-calendar-scroll" id="planner-calendar-viewport"
          tabindex="0" aria-label="Hourly calendar from midnight to midnight">

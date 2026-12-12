@@ -102,6 +102,39 @@ class TestCalendarPreview(unittest.TestCase):
             2,
         )
 
+    def test_short_events_hide_text_that_cannot_fit(self):
+        events = [
+            {
+                "date": self.today, "start": time(9), "end": time(9, 30),
+                "title": "Thirty minute event", "meta": "Personal",
+                "kind": "google",
+            },
+            {
+                "date": self.today, "start": time(10), "end": time(11),
+                "title": "One hour event", "meta": "Personal",
+                "kind": "google",
+            },
+            {
+                "date": self.today, "start": time(12), "end": time(13, 30),
+                "title": "Ninety minute event", "meta": "Personal",
+                "kind": "google",
+            },
+            {
+                "date": self.today, "start": time(14), "end": time(16),
+                "title": "Two hour event", "meta": "Personal",
+                "kind": "google",
+            },
+        ]
+
+        calendar = build_week_calendar_html(events, self.today)
+
+        self.assertIn('class="planner-event google tiny"', calendar)
+        self.assertIn('class="planner-event google compact"', calendar)
+        self.assertIn('class="planner-event google medium"', calendar)
+        self.assertIn('class="planner-event google"', calendar)
+        self.assertIn(".planner-event.compact .planner-meta", calendar)
+        self.assertIn(".planner-event.tiny .planner-title", calendar)
+
     def test_current_time_marker_uses_today_and_current_time(self):
         current = datetime(2026, 12, 2, 14, 30)
         calendar = build_week_calendar_html([], self.today, current)
