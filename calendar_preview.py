@@ -394,8 +394,8 @@ def build_week_calendar_html(events, reference_date, current_datetime=None):
             f'{interaction_attributes} '
             f'style="top:{item["top"]:.2f}px;height:{item["height"]:.2f}px;'
             f'left:calc({left:.6f}% + 3px);width:calc({width:.6f}% - 6px)">'
-            f'<div class="planner-time">{escape(format_event_time(event))}</div>'
             f'<div class="planner-title">{escape(event["title"])}</div>'
+            f'<div class="planner-time">{escape(format_event_time(event))}</div>'
             f'{f"<div class=\"planner-meta\">{escape(meta)}</div>" if meta else ""}'
             '</div>'
         )
@@ -596,8 +596,10 @@ def build_week_calendar_html(events, reference_date, current_datetime=None):
             white-space: nowrap;
         }}
         .planner-time {{
-            font-size: 0.75rem;
-            font-weight: 700;
+            margin-top: 2px;
+            color: #475569;
+            font-size: 0.72rem;
+            font-weight: 600;
             line-height: 1.15;
             overflow: hidden;
             text-overflow: ellipsis;
@@ -605,8 +607,8 @@ def build_week_calendar_html(events, reference_date, current_datetime=None):
         }}
         .planner-title {{
             display: -webkit-box;
-            margin-top: 3px;
             font-size: 0.8rem;
+            font-weight: 600;
             line-height: 1.15;
             overflow: hidden;
             -webkit-box-orient: vertical;
@@ -625,9 +627,14 @@ def build_week_calendar_html(events, reference_date, current_datetime=None):
             text-overflow: ellipsis;
             white-space: nowrap;
         }}
+        .planner-event.tiny .planner-title {{
+            display: block;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+        }}
         .planner-event.compact .planner-meta,
         .planner-event.medium .planner-meta,
-        .planner-event.tiny .planner-title,
+        .planner-event.tiny .planner-time,
         .planner-event.tiny .planner-meta {{ display: none; }}
     </style>
     <div class="planner-calendar-scroll" id="planner-calendar-viewport"

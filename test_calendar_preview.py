@@ -132,8 +132,13 @@ class TestCalendarPreview(unittest.TestCase):
         self.assertIn('class="planner-event google compact"', calendar)
         self.assertIn('class="planner-event google medium"', calendar)
         self.assertIn('class="planner-event google"', calendar)
+        self.assertIn(
+            '<div class="planner-title">Thirty minute event</div>'
+            '<div class="planner-time">9–9:30 AM</div>',
+            calendar,
+        )
         self.assertIn(".planner-event.compact .planner-meta", calendar)
-        self.assertIn(".planner-event.tiny .planner-title", calendar)
+        self.assertIn(".planner-event.tiny .planner-time", calendar)
 
     def test_current_time_marker_uses_today_and_current_time(self):
         current = datetime(2026, 12, 2, 14, 30)
