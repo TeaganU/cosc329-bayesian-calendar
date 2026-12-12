@@ -423,10 +423,12 @@ def read_availability_events(reference_date, time_zone):
     )
 
 
-def calendar_event_is_future(event):
+def calendar_event_is_future(event, now=None):
+    zone = ZoneInfo(DEFAULT_TIME_ZONE)
+    now = now or datetime.now(zone)
     if event["all_day"]:
-        return event["start"] >= date.today()
-    return event["end"] > datetime.now(event["end"].tzinfo)
+        return event["start"] >= now.astimezone(zone).date()
+    return event["start"] >= now.astimezone(event["start"].tzinfo)
 
 
 def use_calendar_event_as_exam():

@@ -483,6 +483,31 @@ class TestApp(unittest.TestCase):
         app.button(key="recommend").click().run()
         self.assertNotIn("save_google_exam", [button.key for button in app.button])
 
+    def test_exam_picker_excludes_events_that_already_started(self):
+        from app import calendar_event_is_future
+
+        zone = ZoneInfo("America/Vancouver")
+        now = datetime(2026, 12, 11, 14, tzinfo=zone)
+        current_event = {
+            "all_day": False,
+            "start": now - timedelta(minutes=30),
+            "end": now + timedelta(minutes=30),
+        }
+        future_event = {
+            "all_day": False,
+            "start": now + timedelta(minutes=30),
+            "end": now + timedelta(minutes=90),
+        }
+        today_event = {
+            "all_day": True,
+            "start": now.date(),
+            "end": now.date() + timedelta(days=1),
+        }
+
+        self.assertFalse(calendar_event_is_future(current_event, now))
+        self.assertTrue(calendar_event_is_future(future_event, now))
+        self.assertTrue(calendar_event_is_future(today_event, now))
+
     def test_recommendation_uses_nearby_free_calendar_time(self):
         service, calendar_items = self.create_mock_calendar_service()
         zone = ZoneInfo("America/Vancouver")
