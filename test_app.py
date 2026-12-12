@@ -289,6 +289,8 @@ class TestApp(unittest.TestCase):
         self.assertIsNone(self.app.session_state["recommendation"])
 
     def test_explanation_shows_inferred_probabilities_and_limits(self):
+        from app import build_joint_probability_heatmap
+
         self.app.radio(key="bayes_answer").set_value("incorrect")
         self.app.radio(key="clustering_answer").set_value("correct")
         self.app.radio(key="utility_answer").set_value("not_sure")
@@ -302,9 +304,12 @@ class TestApp(unittest.TestCase):
         marginals = self.app.table[2].value
         self.assertAlmostEqual(marginals["Exam readiness"].astype(float).sum(), 1, places=3)
         self.assertAlmostEqual(marginals["Cramming risk"].astype(float).sum(), 1, places=3)
-        joint = self.app.table[4].value
+        belief = self.app.session_state["recommendation"]["belief"]
+        joint = build_joint_probability_heatmap(belief)["data"]["values"]
         self.assertEqual(len(joint), 9)
-        self.assertAlmostEqual(joint["Probability"].astype(float).sum(), 1, places=3)
+        self.assertAlmostEqual(
+            sum(outcome["Probability"] for outcome in joint), 1, places=3
+        )
         explanation = " ".join(element.value for element in self.app.markdown)
         self.assertIn("handcrafted assumptions", explanation)
         self.assertIn("lightweight evidence", explanation)
@@ -347,7 +352,7 @@ class TestApp(unittest.TestCase):
         self.save_exam()
         self.app.button(key="recommend").click().run()
 
-        self.assertEqual(len(self.app.get("vega_lite_chart")), 4)
+        self.assertEqual(len(self.app.get("vega_lite_chart")), 5)
         markdown = [element.value for element in self.app.markdown]
         self.assertLess(
             markdown.index("#### Calendar plan"),
@@ -384,6 +389,31 @@ class TestApp(unittest.TestCase):
             ["Low", "Medium", "High"],
         )
         self.assertNotIn("encoding", chart["layer"][0])
+
+    def test_joint_probability_heatmap_contains_all_nine_outcomes(self):
+        from app import build_joint_probability_heatmap
+
+        class Belief:
+            def get_value(self, **values):
+                readiness = ["low", "medium", "high"].index(
+                    values["ExamReadiness"]
+                )
+                risk = ["low", "medium", "high"].index(
+                    values["CrammingRisk"]
+                )
+                return (readiness * 3 + risk + 1) / 45
+
+        chart = build_joint_probability_heatmap(Belief())
+
+        self.assertEqual(len(chart["data"]["values"]), 9)
+        self.assertEqual(chart["layer"][0]["mark"]["type"], "rect")
+        self.assertEqual(chart["layer"][1]["mark"]["type"], "text")
+        self.assertEqual(
+            chart["encoding"]["x"]["field"], "Cramming risk"
+        )
+        self.assertEqual(
+            chart["encoding"]["y"]["field"], "Exam readiness"
+        )
 
     def test_variable_details_show_evidence_and_inference(self):
         self.save_exam()

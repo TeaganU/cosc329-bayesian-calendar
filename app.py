@@ -1090,6 +1090,73 @@ def build_probability_chart(factor, variable, color):
     }
 
 
+def build_joint_probability_heatmap(belief):
+    values = [
+        {
+            "Exam readiness": readiness_state.capitalize(),
+            "Cramming risk": risk_state.capitalize(),
+            "Probability": belief.get_value(
+                ExamReadiness=readiness_state,
+                CrammingRisk=risk_state,
+            ),
+        }
+        for readiness_state in ["low", "medium", "high"]
+        for risk_state in ["low", "medium", "high"]
+    ]
+    return {
+        "data": {"values": values},
+        "layer": [
+            {
+                "mark": {"type": "rect", "cornerRadius": 4},
+                "encoding": {
+                    "color": {
+                        "field": "Probability", "type": "quantitative",
+                        "scale": {"scheme": "tealblues"},
+                        "legend": {"title": "Probability", "format": ".0%"},
+                    },
+                },
+            },
+            {
+                "mark": {"type": "text", "fontSize": 13, "fontWeight": 600},
+                "encoding": {
+                    "text": {
+                        "field": "Probability", "type": "quantitative",
+                        "format": ".1%",
+                    },
+                    "color": {
+                        "condition": {
+                            "test": "datum.Probability >= 0.14",
+                            "value": "white",
+                        },
+                        "value": "#172B3A",
+                    },
+                },
+            },
+        ],
+        "encoding": {
+            "x": {
+                "field": "Cramming risk", "type": "nominal",
+                "sort": ["Low", "Medium", "High"],
+                "axis": {"title": "Cramming risk", "labelAngle": 0},
+            },
+            "y": {
+                "field": "Exam readiness", "type": "nominal",
+                "sort": ["Low", "Medium", "High"],
+                "axis": {"title": "Exam readiness"},
+            },
+            "tooltip": [
+                {"field": "Exam readiness", "type": "nominal"},
+                {"field": "Cramming risk", "type": "nominal"},
+                {
+                    "field": "Probability", "type": "quantitative",
+                    "format": ".4f",
+                },
+            ],
+        },
+        "height": {"step": 52},
+    }
+
+
 def render_visual_summary(result):
     st.markdown("#### Why this recommendation")
     st.caption(
@@ -1306,15 +1373,13 @@ def render_explanation(result):
     st.code("Utility = preparation benefit - stress cost", language=None)
     belief = result["belief"]
     st.write("Joint probabilities used in the utility calculation")
-    st.table([
-        {
-            "Exam readiness": readiness_state,
-            "Cramming risk": risk_state,
-            "Probability": f"{belief.get_value(ExamReadiness=readiness_state, CrammingRisk=risk_state):.4f}"
-        }
-        for readiness_state in belief.state_names["ExamReadiness"]
-        for risk_state in belief.state_names["CrammingRisk"]
-    ])
+    st.caption(
+        "Each cell is one readiness and cramming-risk outcome. The expected-utility "
+        "calculation weighs every action across all nine cells."
+    )
+    st.vega_lite_chart(
+        build_joint_probability_heatmap(belief), width="stretch"
+    )
     st.write(
         "The probabilities and utility scores are handcrafted assumptions. "
         "Three questions are only lightweight evidence of understanding. "
