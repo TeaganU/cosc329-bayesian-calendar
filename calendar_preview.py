@@ -1,7 +1,9 @@
 from datetime import datetime, time, timedelta
 from html import escape
+from zoneinfo import ZoneInfo
 
 from calendar_plan import get_exam_key, get_saved_session_for_date
+from exam_dates import DEFAULT_TIME_ZONE
 
 
 START_HOUR = 0
@@ -10,6 +12,46 @@ HOUR_HEIGHT = 48
 HEADER_HEIGHT = 58
 VIEWPORT_HEIGHT = 650
 INITIAL_SCROLL_HOUR = 8
+
+
+def get_google_preview_events(event, time_zone):
+    # Convert Google events to the planner timezone and split them by day
+    if event["all_day"]:
+        event_date = event["start"]
+        while event_date < event["end"]:
+            yield {
+                "date": event_date,
+                "start": time.min,
+                "end": None,
+                "all_day": True,
+            }
+            event_date += timedelta(days=1)
+        return
+
+    zone = ZoneInfo(time_zone)
+    event_start = event["start"].astimezone(zone)
+    event_end = event["end"].astimezone(zone)
+    event_date = event_start.date()
+    while event_date <= event_end.date():
+        segment_start = event_start.time().replace(tzinfo=None) if (
+            event_date == event_start.date()
+        ) else time.min
+        ends_at_day_boundary = event_date < event_end.date()
+        segment_end = time.min if ends_at_day_boundary else (
+            event_end.time().replace(tzinfo=None)
+        )
+        start_minutes = segment_start.hour * 60 + segment_start.minute
+        end_minutes = 24 * 60 if ends_at_day_boundary else (
+            segment_end.hour * 60 + segment_end.minute
+        )
+        if end_minutes > start_minutes:
+            yield {
+                "date": event_date,
+                "start": segment_start,
+                "end": segment_end,
+                "ends_at_day_boundary": ends_at_day_boundary,
+            }
+        event_date += timedelta(days=1)
 
 
 def get_week_dates(reference_date):
@@ -70,7 +112,8 @@ def get_sample_events(reference_date):
 
 
 def build_calendar_events(
-    exams, proposal, reference_date, include_samples=True, google_events=None
+    exams, proposal, reference_date, include_samples=True, google_events=None,
+    time_zone=DEFAULT_TIME_ZONE,
 ):
     # Combine calendar events, saved exams, and the current proposal
     events = get_sample_events(reference_date) if include_samples else []
@@ -80,30 +123,23 @@ def build_calendar_events(
         (event.get("calendar_id"), event["id"]) for event in google_events
     }
     for event in google_events:
-        if event["all_day"]:
-            event_date = event["start"]
-            start = time.min
-            end = None
-            meta = "Google Calendar · All day"
-        else:
-            event_date = event["start"].date()
-            start = event["start"].time()
-            end = event["end"].time()
-            meta = "Google Calendar"
+        meta = "Google Calendar · All day" if event["all_day"] else (
+            "Google Calendar"
+        )
         if event.get("calendar_name"):
             meta = f"{event['calendar_name']} · " + (
                 "All day" if event["all_day"] else "Google Calendar"
             )
-        events.append({
-            "date": event_date,
-            "start": start,
-            "end": end,
-            "title": event["title"],
-            "meta": meta,
-            "kind": "google",
-            "source_id": event["id"],
-            "source_calendar_id": event.get("calendar_id"),
-        })
+        for preview_event in get_google_preview_events(event, time_zone):
+            events.append({
+                **preview_event,
+                "title": event["title"],
+                "meta": meta,
+                "kind": "google",
+                "busy": event.get("busy", True),
+                "source_id": event["id"],
+                "source_calendar_id": event.get("calendar_id"),
+            })
     for exam in exams:
         saved_exam = exam.get("exam_calendar_event")
         source_exam = exam.get("source_calendar_event")
@@ -153,6 +189,8 @@ def build_calendar_events(
 
 
 def format_event_time(event):
+    if event.get("all_day"):
+        return "All day"
     start = event["start"]
     if event["end"] is None:
         return start.strftime("%I:%M %p" if start.minute else "%I %p").lstrip("0")
@@ -168,8 +206,21 @@ def get_event_minutes(event):
     start = event["start"].hour * 60 + event["start"].minute
     if event["end"] is None:
         return start, start + 60
+    if event.get("ends_at_day_boundary"):
+        return start, 24 * 60
     end = event["end"].hour * 60 + event["end"].minute
     return start, end
+
+
+def get_google_interaction_attributes(event, tooltip):
+    if event["kind"] != "google" or not event.get("source_id"):
+        return ""
+    return (
+        ' data-selectable-event="true" tabindex="0" role="button"'
+        f' data-event-id="{escape(event["source_id"])}"'
+        f' data-calendar-id="{escape(event.get("source_calendar_id") or "")}"'
+        f' aria-label="{escape(tooltip)}. Select this calendar event."'
+    )
 
 
 def format_hour_label(hour):
@@ -224,6 +275,38 @@ def build_week_calendar_html(events, reference_date, current_datetime=None):
         )
         for day in days
     )
+    all_day_events = [
+        event for event in events
+        if event.get("all_day") and event["date"] in days
+    ]
+    all_day_counts = [
+        sum(event["date"] == day for event in all_day_events) for day in days
+    ]
+    all_day_height = max(34, max(all_day_counts, default=0) * 28 + 4)
+    all_day_cells = []
+    for day in days:
+        blocks = []
+        for event in all_day_events:
+            if event["date"] != day:
+                continue
+            tooltip = f'All day — {event["title"]}'
+            if event.get("meta"):
+                tooltip += f' — {event["meta"]}'
+            interaction_attributes = get_google_interaction_attributes(
+                event, tooltip
+            )
+            blocks.append(
+                f'<div class="planner-all-day-event {escape(event["kind"])}" '
+                f'title="{escape(tooltip)}" data-day-index="{days.index(day)}" '
+                'data-start-minutes="0" data-end-minutes="1440" '
+                f'data-busy="{str(event.get("busy", True)).lower()}"'
+                f'{interaction_attributes}>'
+                f'{escape(event["title"])}</div>'
+            )
+        all_day_cells.append(
+            f'<div class="planner-all-day-cell">{"".join(blocks)}</div>'
+        )
+    total_header_height = HEADER_HEIGHT + all_day_height
     total_minutes = (END_HOUR - START_HOUR) * 60
     calendar_height = (END_HOUR - START_HOUR) * HOUR_HEIGHT
     hour_labels = "".join(
@@ -243,7 +326,7 @@ def build_week_calendar_html(events, reference_date, current_datetime=None):
     )
     visible_events = []
     for event in events:
-        if event["date"] not in days:
+        if event.get("all_day") or event["date"] not in days:
             continue
         start_minutes, end_minutes = get_event_minutes(event)
         preview_start = START_HOUR * 60
@@ -290,18 +373,17 @@ def build_week_calendar_html(events, reference_date, current_datetime=None):
                 'to change the preview time."'
             )
         elif event["kind"] == "google" and event.get("source_id"):
-            interaction_attributes = (
-                ' data-selectable-event="true" tabindex="0" role="button"'
-                f' data-event-id="{escape(event["source_id"])}"'
-                f' data-calendar-id="{escape(event.get("source_calendar_id") or "")}"'
-                f' aria-label="{escape(tooltip)}. Select this calendar event."'
+            interaction_attributes = get_google_interaction_attributes(
+                event, tooltip
             )
         event_blocks.append(
             f'<div class="planner-event {escape(event["kind"])}" '
             f'title="{escape(tooltip)}" '
             f'data-day-index="{item["day_index"]}" '
             f'data-start-minutes="{item["start_minutes"]}" '
-            f'data-end-minutes="{item["end_minutes"]}"{interaction_attributes} '
+            f'data-end-minutes="{item["end_minutes"]}" '
+            f'data-busy="{str(event.get("busy", True)).lower()}"'
+            f'{interaction_attributes} '
             f'style="top:{item["top"]:.2f}px;height:{item["height"]:.2f}px;'
             f'left:calc({left:.6f}% + 3px);width:calc({width:.6f}% - 6px)">'
             f'<div class="planner-time">{escape(format_event_time(event))}</div>'
@@ -339,7 +421,7 @@ def build_week_calendar_html(events, reference_date, current_datetime=None):
         initial_scroll = (
             proposal_event["start_minutes"] - START_HOUR * 60 - context_minutes
         ) / 60 * HOUR_HEIGHT
-    max_scroll = HEADER_HEIGHT + calendar_height - VIEWPORT_HEIGHT
+    max_scroll = total_header_height + calendar_height - VIEWPORT_HEIGHT
     initial_scroll = round(max(0, min(initial_scroll, max_scroll)))
     return f"""
     <style>
@@ -359,11 +441,14 @@ def build_week_calendar_html(events, reference_date, current_datetime=None):
             position: sticky;
             top: 0;
             z-index: 5;
+            height: {total_header_height}px;
+            background: #F8FAFC;
+        }}
+        .planner-day-header-grid {{
             display: grid;
             grid-template-columns: 58px repeat(7, minmax(0, 1fr));
             height: {HEADER_HEIGHT}px;
             border-bottom: 1px solid #CBD5E1;
-            background: #F8FAFC;
         }}
         .planner-time-heading {{ border-right: 1px solid #CBD5E1; }}
         .planner-day-heading {{
@@ -375,6 +460,45 @@ def build_week_calendar_html(events, reference_date, current_datetime=None):
         }}
         .planner-day-heading span {{ display: block; color: #64748B; font-size: 0.85rem; }}
         .planner-day-heading.today {{ background: #ECFDF5; color: #0F766E; }}
+        .planner-all-day-grid {{
+            display: grid;
+            grid-template-columns: 58px repeat(7, minmax(0, 1fr));
+            min-height: {all_day_height}px;
+            border-bottom: 1px solid #CBD5E1;
+            background: #FFFFFF;
+        }}
+        .planner-all-day-label {{
+            padding: 8px 5px;
+            border-right: 1px solid #CBD5E1;
+            color: #64748B;
+            font-size: 0.7rem;
+            text-align: right;
+        }}
+        .planner-all-day-cell {{
+            min-width: 0;
+            padding: 2px 3px;
+            border-right: 1px solid #E2E8F0;
+        }}
+        .planner-all-day-event {{
+            box-sizing: border-box;
+            height: 24px;
+            margin-bottom: 2px;
+            padding: 3px 5px;
+            border-left: 4px solid #64748B;
+            border-radius: 4px;
+            background: #F1F5F9;
+            color: #172B3A;
+            cursor: pointer;
+            font-size: 0.72rem;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+        }}
+        .planner-all-day-event:hover {{ background: #E2E8F0; }}
+        .planner-all-day-event:focus-visible {{
+            outline: 3px solid rgba(37, 99, 235, 0.3);
+            outline-offset: 1px;
+        }}
         .planner-calendar-body {{
             display: grid;
             grid-template-columns: 58px 1fr;
@@ -476,7 +600,13 @@ def build_week_calendar_html(events, reference_date, current_datetime=None):
          tabindex="0" aria-label="Hourly calendar from midnight to midnight">
         <div class="planner-calendar">
             <div class="planner-calendar-header">
-                <div class="planner-time-heading"></div>{header_days}
+                <div class="planner-day-header-grid">
+                    <div class="planner-time-heading"></div>{header_days}
+                </div>
+                <div class="planner-all-day-grid">
+                    <div class="planner-all-day-label">All day</div>
+                    {"".join(all_day_cells)}
+                </div>
             </div>
             <div class="planner-calendar-body">
                 <div class="planner-time-axis">{hour_labels}</div>
@@ -499,7 +629,7 @@ def build_week_calendar_html(events, reference_date, current_datetime=None):
             '.planner-event.proposal[data-draggable="true"]'
         );
         document.querySelectorAll(
-            '.planner-event.google[data-selectable-event="true"]'
+            '[data-selectable-event="true"]'
         ).forEach(event => {{
             function selectEvent() {{
                 window.plannerSelectEvent({{
@@ -529,8 +659,11 @@ def build_week_calendar_html(events, reference_date, current_datetime=None):
 
             function isAvailable(start) {{
                 const end = start + duration;
-                return Array.from(document.querySelectorAll('.planner-event'))
+                return Array.from(document.querySelectorAll(
+                    '.planner-event, .planner-all-day-event'
+                ))
                     .filter(event => event !== proposal)
+                    .filter(event => event.dataset.busy !== 'false')
                     .filter(event => event.dataset.dayIndex === proposal.dataset.dayIndex)
                     .every(event => (
                         end <= Number(event.dataset.startMinutes)

@@ -943,7 +943,8 @@ def render_recommendation(exam, dirty):
     )
     calendar_events = build_calendar_events(
         st.session_state.exams, st.session_state.calendar_proposal,
-        today, include_samples=show_samples, google_events=google_events
+        today, include_samples=show_samples, google_events=google_events,
+        time_zone=exam["time_zone"],
     )
     preview_sources = ["Google Calendar", "Exam"]
     if st.session_state.calendar_proposal is not None:
