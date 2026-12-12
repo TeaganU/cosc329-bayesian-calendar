@@ -23,6 +23,7 @@ The planner compares three study actions with expected utility. It recommends re
 - Streamlit for the local website
 - Google Calendar API with OAuth 2.0
 - Python unittest and Streamlit AppTest
+- Node.js and npm for cross-platform project commands
 
 ## Project Status
 
@@ -32,7 +33,11 @@ All 117 automated tests pass. The command-line demo also produces the three inte
 
 ## Setup and Running
 
-Tested with Python 3.13 and pgmpy 1.1.2. Run these commands from the project folder on Windows:
+The project is tested with Python 3.13 and pgmpy 1.1.2. The npm commands require Node.js and work from PowerShell, Command Prompt, macOS, and Linux.
+
+### Run with npm
+
+Run these commands from the project folder:
 
 ```sh
 npm run setup
@@ -41,14 +46,34 @@ npm start
 
 Open `http://127.0.0.1:8501` after the server starts. Google Calendar is optional, so the planner and simulated calendar can be used without credentials.
 
-To run the command-line scenarios or tests after setup:
+Use the same commands on Windows, macOS, or Linux to run the demo and tests:
 
 ```sh
-.venv\Scripts\python.exe demo.py
+npm run demo
 npm test
 ```
 
 The demo prints the input evidence, probabilities, expected utility of each action, and selected action for three students. Days remaining and current stress are kept at moderate and medium, so only concept difficulty changes. It does not create any calendar events.
+
+### Run without npm
+
+On Windows:
+
+```sh
+python -m venv .venv
+.venv\Scripts\python.exe -m pip install -r requirements.txt
+.venv\Scripts\python.exe -m streamlit run app.py --server.address 127.0.0.1 --server.port 8501
+```
+
+On macOS or Linux:
+
+```sh
+python3 -m venv .venv
+.venv/bin/python -m pip install -r requirements.txt
+.venv/bin/python -m streamlit run app.py --server.address 127.0.0.1 --server.port 8501
+```
+
+Both approaches open the same website at `http://127.0.0.1:8501`.
 
 ### Optional Google Calendar setup
 
@@ -84,9 +109,10 @@ The first connection opens Google's sign-in and consent flow. Google creates `to
 ### Tests and project setup
 
 - `tests/`: Contains the model, decision, calendar, Google API, and Streamlit interface tests.
-- `.github/workflows/tests.yml`: Runs the full test suite for pull requests.
-- `requirements.txt`: Lists the fixed Python dependency versions.
+- `.github/workflows/tests.yml`: Runs the full test suite on Windows and Ubuntu for pull requests.
+- `requirements.txt`: Lists the fixed direct Python dependency versions.
 - `package.json`: Provides the setup, start, and test commands.
+- `scripts/`: Selects the correct virtual-environment path for Windows, macOS, and Linux npm commands.
 
 The model, decision-making, calendar planning, and Google Calendar access remain separate. The decision code receives an inference result and does not build or query the network. The website coordinates these parts without putting calendar access inside the model.
 
