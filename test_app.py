@@ -364,6 +364,27 @@ class TestApp(unittest.TestCase):
             markdown,
         )
 
+    def test_probability_chart_keeps_all_states_visible(self):
+        from app import build_probability_chart
+
+        class Factor:
+            state_names = {"ExamReadiness": ["low", "medium", "high"]}
+
+            def get_value(self, **values):
+                return {
+                    "low": 0.20,
+                    "medium": 0.30,
+                    "high": 0.50,
+                }[values["ExamReadiness"]]
+
+        chart = build_probability_chart(Factor(), "ExamReadiness", "#2563EB")
+
+        self.assertEqual(
+            [row["State"] for row in chart["data"]["values"]],
+            ["Low", "Medium", "High"],
+        )
+        self.assertNotIn("encoding", chart["layer"][0])
+
     def test_variable_details_show_evidence_and_inference(self):
         self.save_exam()
         variables = self.app.selectbox(key="variable_detail")
