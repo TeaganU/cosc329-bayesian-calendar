@@ -1,30 +1,34 @@
 # Bayesian Study Planner
 
-A personalized study planning system for COSC 329 (Learning Analytics) at UBC Okanagan.
+This project is a personalized study planner for COSC 329 at UBC Okanagan. It uses a Bayesian network to estimate a student's exam readiness and cramming risk from a short learning check-in, their stress, and the time remaining before an exam.
 
-The goal of this project is to use a Bayesian network to estimate a student's understanding of different course concepts and recommend study sessions based on their current knowledge, concept difficulty, and available time.
-
-Rather than scheduling study time equally across all topics, the system will use probabilities and expected utility to determine which study actions would be most beneficial, while considering both exam performance and stress.
+The planner compares three study actions with expected utility. It recommends rest, a light review, or focused study by balancing preparation benefit against stress cost. The recommendation can then be placed on a separate Google Calendar without changing the user's primary calendar.
 
 ## Features
 
-- Bayesian network to model a student's understanding of at least 3 concepts
-- Handcrafted conditional probability tables (CPTs)
-- Bayesian inference to estimate knowledge and identify areas that need improvement
-- Expected utility calculations to compare different study actions
-- Google Calendar integration to schedule recommended study sessions
+- A 10-variable Bayesian network with 3 hidden concept-difficulty variables
+- A three-question check-in that provides observable evidence about concept difficulty
+- Handcrafted conditional probability tables with documented assumptions
+- Variable Elimination queries for exam readiness, cramming risk, and concept difficulty
+- Expected-utility comparison of rest, light review, and focused study
+- Three demo students that produce different study actions
+- A weekly calendar preview with conflict-aware study placement
+- Google Calendar reading and event creation on a writable secondary calendar
+- Charts and exact values that explain each recommendation
 
 ## Technologies
 
-- Python
-- Bayesian networks
-- Google Calendar API
+- Python 3.13
+- pgmpy 1.1.2 for the Bayesian network and Variable Elimination
+- Streamlit for the local website
+- Google Calendar API with OAuth 2.0
+- Python unittest and Streamlit AppTest
 
-## Current Progress
+## Project Status
 
-The Bayesian network and inference are implemented. The model has 10 variables, each with 3 states. A three-question knowledge check provides observable evidence about 3 hidden concept-difficulty variables. The model uses those difficulties, days remaining, and current stress to estimate exam readiness and cramming risk.
+The planned model, inference, decision, interface, exam-date, calendar-preview, and Google Calendar features are implemented. The website calculates days remaining from the exam date, reads calendar events for availability, proposes a conflict-free study time when possible, and saves approved exam or study events to a selected secondary calendar.
 
-Expected utility, action selection, exam-date handling, the local Streamlit interface, and Google Calendar integration are implemented. The system compares focused study, light review, and rest, then selects the action with the highest expected utility. It can read a writable secondary Google calendar, add the exam, check for scheduling conflicts, and save the selected study session.
+All 117 automated tests pass. The command-line demo also produces the three intended actions: rest for the advanced student, light review for the mixed student, and focused study for the struggling student.
 
 ## Setup and Running
 
@@ -58,18 +62,33 @@ The first connection opens Google's sign-in and consent flow. Google creates `to
 
 ## Code Organization
 
-- `model.py`: Defines the network and CPTs, validates the model, and runs inference.
-- `decision.py`: Defines the actions and utility values, calculates expected utilities, and selects the best action.
-- `demo.py`: Defines the student scenarios and displays their results.
-- `app.py`: Provides the Streamlit website and connects the model, decisions, and calendar workflow.
-- `calendar_plan.py`: Builds study proposals and validates timing and conflicts.
-- `calendar_preview.py`: Builds the simulated weekly calendar display.
-- `google_calendar.py`: Handles Google authentication, calendar reading, and event creation.
-- `calendar_workflow.py`: Coordinates safe saves, refreshes, retries, and user-facing errors.
-- `test_model.py`: Checks the CPTs, inference results, and model behaviour.
-- `test_decision.py`: Checks utility calculations, action selection, ties, and changing difficulty.
+### Model and decision making
 
-The model, decision-making, calendar planning, and Google Calendar access remain separate. The decision code receives the joint distribution and does not build or query the network. The website connects these parts without putting API access inside the Bayesian model.
+- `model.py`: Defines the network, CPTs, validation, and inference queries.
+- `decision.py`: Defines the actions, utility values, expected utility, and action selection.
+- `exams.py`: Converts a saved exam into evidence for the model.
+- `exam_dates.py`: Validates exam dates and calculates days remaining.
+- `demo.py`: Runs the three direct-difficulty student scenarios.
+- `planner.py`: Provides the command-line planning workflow.
+
+### Website and calendar
+
+- `app.py`: Provides the Streamlit interface and connects the model, decisions, and calendar workflow.
+- `calendar_plan.py`: Creates study proposals and checks their timing and conflicts.
+- `calendar_preview.py`: Builds the events used by the weekly preview.
+- `calendar_component.py`: Connects Streamlit to the interactive calendar component.
+- `week_calendar_component/index.html`: Renders the weekly calendar and handles event selection and dragging.
+- `google_calendar.py`: Handles Google authentication, calendar reading, and event creation.
+- `calendar_workflow.py`: Coordinates safe saves, refreshes, duplicate prevention, and user-facing errors.
+
+### Tests and project setup
+
+- `tests/`: Contains the model, decision, calendar, Google API, and Streamlit interface tests.
+- `.github/workflows/tests.yml`: Runs the full test suite for pull requests.
+- `requirements.txt`: Lists the fixed Python dependency versions.
+- `package.json`: Provides the setup, start, and test commands.
+
+The model, decision-making, calendar planning, and Google Calendar access remain separate. The decision code receives an inference result and does not build or query the network. The website coordinates these parts without putting calendar access inside the model.
 
 ## Model Variables
 
@@ -201,17 +220,49 @@ This additive utility can also be calculated from the two marginal distributions
 
 Cramming risk combines readiness, time, and stress. Here it is used as an indication of stress burden, not a separate measurement of current stress. The model does not simulate how an action changes future readiness or cramming risk. In particular, rest is given short-term relief without modelling the cost of postponing study. These assumptions limit the recommendations and should be discussed in the report.
 
+## Known Limitations and Bug Status
+
+No known issue prevents the required model, recommendation, demo, calendar reading, or calendar saving workflows from running. All automated tests pass.
+
+The project still has these limitations:
+
+- The CPT and utility values are handcrafted assumptions. They were not learned from student data or validated as predictions of exam performance.
+- Three questions provide only lightweight evidence about understanding. The inferred difficulty and readiness values should not be treated as formal assessments.
+- The recommendation is for the current day. The model does not simulate how studying or resting changes a student's future state.
+- Rest creates no study event and does not remove existing calendar events. This avoids deleting a user's schedule automatically.
+- The app writes only to a selected secondary calendar. It never offers the primary calendar for changes.
+- A saved study session cannot currently be edited through the app. This is tracked in [issue #41](https://github.com/TeaganU/cosc329-bayesian-calendar/issues/41).
+- Google Calendar requires the user to create their own OAuth credentials. The simulated calendar remains available without them.
+
 ## Testing
 
 ```sh
-python -m unittest -v
+npm test
 ```
+
+The same suite can be run directly after activating an environment with the dependencies installed:
+
+```sh
+python -m unittest discover -s tests -v
+```
+
+The automated acceptance criterion is that all 117 tests pass. The tests cover the required model behaviour, all three action outcomes, calendar calculations, API failures, and the main interface workflows. Google Calendar calls are mocked, so automated tests do not create or change real events.
 
 The model tests check the 10-variable limit, valid CPTs, answer likelihoods, inferred concept difficulty, a hand-calculated joint distribution, missing evidence, invalid evidence, and the effect of changing inputs. They cover all 243 direct-difficulty combinations when checking normalization and the effect of urgency and stress. They also check that increasing any concept's difficulty reduces the probability of high readiness.
 
 The calendar tests use mocked Google services, so they do not require credentials or change a real calendar. They cover authentication, calendar selection, event reading, timing and conflict checks, duplicate prevention, retry recovery, exam events, study-session finalization, dragging, and Streamlit reruns.
 
 The decision tests check hand-calculated expected utilities, reordered variable/state labels, uncertainty, exact ties, stress costs, and different actions for different difficulties. Across all 243 complete inputs, they check finite utilities and selection of a maximum-utility action.
+
+The final manual checks use a separate test calendar:
+
+1. Connect Google Calendar and select a writable secondary calendar.
+2. Select a future calendar event as an exam.
+3. Load each demo student and confirm that the recommended action changes.
+4. Confirm that the proposed session avoids an existing event when another time is available.
+5. Drag the proposed session and confirm that its start time changes.
+6. Save the session and confirm that only one finalized event appears.
+7. Refresh the page and confirm that Google events still load without leaving an editable duplicate.
 
 For example, with all concepts easy, far from the exam, and low stress:
 
