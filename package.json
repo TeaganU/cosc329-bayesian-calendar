@@ -3,8 +3,9 @@
   "version": "1.0.0",
   "private": true,
   "scripts": {
-    "setup": "python -m venv .venv && .venv\\Scripts\\python.exe -m pip install -r requirements.txt",
-    "test": ".venv\\Scripts\\python.exe -m unittest -v",
-    "start": ".venv\\Scripts\\python.exe -m streamlit run app.py --server.address 127.0.0.1 --server.port 8501 --server.headless true"
+    "setup": "node scripts/setup.js",
+    "demo": "node scripts/venv-python.js demo.py",
+    "test": "node scripts/venv-python.js -m unittest discover -s tests -v",
+    "start": "node scripts/venv-python.js -m streamlit run app.py --server.address 127.0.0.1 --server.port 8501 --server.headless true"
   }
 }

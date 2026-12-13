@@ -8,6 +8,8 @@ from streamlit.testing.v1 import AppTest
 
 from exams import get_exam_evidence
 
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+
 
 class TestApp(unittest.TestCase):
     def setUp(self):
@@ -19,7 +21,7 @@ class TestApp(unittest.TestCase):
         calendar_datetime.now.return_value = self.calendar_now
         self.addCleanup(datetime_patch.stop)
         self.app = AppTest.from_file(
-            str(Path(__file__).with_name("app.py")), default_timeout=15
+            str(PROJECT_ROOT / "app.py"), default_timeout=15
         ).run()
 
     def save_exam(self, title="COSC 329", days=4):
@@ -158,7 +160,7 @@ class TestApp(unittest.TestCase):
             ),
         }
         app = AppTest.from_file(
-            str(Path(__file__).with_name("app.py")), default_timeout=15
+            str(PROJECT_ROOT / "app.py"), default_timeout=15
         ).run()
         for scenario, (answers, action) in cases.items():
             with self.subTest(scenario=scenario):
@@ -650,7 +652,7 @@ class TestApp(unittest.TestCase):
 
     def create_connected_calendar_app(self, service):
         app = AppTest.from_file(
-            str(Path(__file__).with_name("app.py")), default_timeout=15
+            str(PROJECT_ROOT / "app.py"), default_timeout=15
         )
         app.session_state["google_calendar_service"] = service
         app.session_state["google_calendars"] = [{
