@@ -318,8 +318,8 @@ def render_exam_form():
         st.caption(f"{exam_date:%A, %B %d, %Y} at {exam_time:%I:%M %p}")
     st.markdown("**Quick learning check-in**")
     st.caption(
-        "These answers are evidence. The Bayesian model uses them to estimate "
-        "concept difficulty, exam readiness, and cramming risk."
+        "Your answers help the planner estimate which topics need more work, "
+        "how ready you are for the exam, and your risk of last-minute cramming."
     )
     student_evidence = {}
     for question in CHECK_IN_QUESTIONS:
@@ -706,7 +706,6 @@ def render_google_calendar(exam, proposal, reference_date):
                 "Open exam event", source_exam_event["html_link"]
             )
     elif saved_exam_event:
-        st.caption(f"Exam event ID: {saved_exam_event['event_id']}")
         if saved_exam_event.get("html_link"):
             st.link_button(
                 "Open exam event", saved_exam_event["html_link"]
@@ -746,7 +745,6 @@ def render_google_calendar(exam, proposal, reference_date):
     saved_event = get_saved_session_for_date(exam, reference_date)
     if saved_event:
         st.success("This study session is saved and no longer editable in the planner.")
-        st.caption(f"Saved Google event ID: {saved_event['event_id']}")
         if saved_event.get("html_link"):
             st.link_button("Open saved event", saved_event["html_link"])
 
@@ -1432,7 +1430,9 @@ def main():
     st.set_page_config(page_title="Bayesian Study Planner", layout="wide")
     initialize_session()
     st.title("Bayesian Study Planner")
-    st.write("Choose a study action based on your understanding, exam date, and stress.")
+    st.write(
+        "Get a study recommendation based on your understanding, exam date, and stress."
+    )
     render_google_calendar_setup()
     if "calendar_import_message" in st.session_state:
         st.success(st.session_state.pop("calendar_import_message"))
